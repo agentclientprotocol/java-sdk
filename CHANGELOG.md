@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Headers on the remote client transports.** `WebSocketAcpClientTransport.webSocketCustomizer(..)` and
+  `StreamableHttpAcpClientTransport.requestCustomizer(..)` let a client send an `Authorization` header, an API key or
+  any other header an agent's endpoint requires; the JDK's `HttpClient` has no default headers, so an application
+  had to write its own transport (`goose serve`, for one, refuses every connection without its `X-Secret-Key`). The
+  WebSocket customizer receives the `WebSocket.Builder` of each connect attempt; the HTTP one the `HttpRequest.Builder`
+  of every request (the cleartext probe, `initialize`, each POST, every SSE stream opened or reopened, and the closing
+  `DELETE`), so a token that expires is read again for each. The transport keeps the method, body, URI and its own
+  headers (`Content-Type`, `Accept`, `Acp-Connection-Id`, `Acp-Session-Id`). A customizer that throws, or sets a header
+  the JDK restricts, fails that connect or request's `Mono`, and a failed connect or `initialize` may be tried again.
+  Contributed by @cepage ([#17](https://github.com/agentclientprotocol/java-sdk/pull/17)).
 - **Per-turn token usage on `session/prompt` answers (unstable).** `PromptResponse.usage()` returns the `Usage` an
   agent reports for the turn (`totalTokens`, `inputTokens`, `outputTokens`, and optionally `thoughtTokens`,
   `cachedReadTokens`, `cachedWriteTokens` and `_meta`); it was dropped before, although goose, Codex and OpenCode send
