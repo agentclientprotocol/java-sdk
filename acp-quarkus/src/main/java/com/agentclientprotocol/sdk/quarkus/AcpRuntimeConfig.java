@@ -95,6 +95,16 @@ public interface AcpRuntimeConfig {
 		Optional<Duration> requestTimeout();
 
 		/**
+		 * How long the agent waits for the client to answer a request that waits for the user, a
+		 * permission request or an elicitation. A person may take minutes, while a file read
+		 * should fail fast, so this is separate from {@link #requestTimeout()}. Unset keeps the
+		 * SDK default, the request timeout; zero for no limit. Maps to
+		 * {@code AcpAgentSupport.Builder.userResponseTimeout}.
+		 * @return the user response timeout
+		 */
+		Optional<Duration> userResponseTimeout();
+
+		/**
 		 * How long a cancelled prompt may run before the SDK answers it {@code cancelled} itself:
 		 * the time a {@code @Prompt} method has to return after the client sends
 		 * {@code session/cancel}, after which its thread is interrupted. Unset keeps the SDK

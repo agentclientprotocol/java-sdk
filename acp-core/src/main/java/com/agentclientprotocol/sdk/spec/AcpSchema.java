@@ -1758,8 +1758,9 @@ public final class AcpSchema {
 	 * the tool call itself.
 	 *
 	 * <p>
-	 * The user's answer counts against the agent's request timeout, which its builder's
-	 * {@code requestTimeout} sets: a user who takes longer fails the call with a
+	 * The user's answer counts against the agent's user response timeout, which its builder's
+	 * {@code userResponseTimeout} sets (unset, the builder's {@code requestTimeout} applies): a
+	 * user who takes longer fails the call with a
 	 * {@link java.util.concurrent.TimeoutException}, and the agent sends {@code $/cancel_request}
 	 * for the request. When the client cancels the prompt turn, the protocol requires it to answer
 	 * every pending permission request with {@link PermissionCancelled}; the SDK leaves that to the

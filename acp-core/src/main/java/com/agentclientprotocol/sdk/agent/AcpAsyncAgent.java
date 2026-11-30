@@ -34,7 +34,8 @@ import reactor.core.publisher.Mono;
  * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} without being sent; before it,
  * nothing is checked. An error answer from the client fails the {@code Mono} with
  * {@link com.agentclientprotocol.sdk.spec.AcpError}. If the client does not answer within the
- * builder's request timeout (60 seconds by default), the {@code Mono} fails with a
+ * builder's request timeout (60 seconds by default), or for {@link #requestPermission} and
+ * {@link #createElicitation} within its {@code userResponseTimeout} when set, the {@code Mono} fails with a
  * {@link java.util.concurrent.TimeoutException} and the agent sends the client a
  * {@code $/cancel_request}; disposing the {@code Mono} before the answer sends one too. Methods may
  * be called from several threads at once.

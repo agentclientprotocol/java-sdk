@@ -30,7 +30,8 @@ import reactor.core.publisher.Mono;
  * files, any terminal method, an elicitation mode) fails with
  * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} without being sent. An error
  * answer fails the {@code Mono} with {@link com.agentclientprotocol.sdk.spec.AcpError}, and no
- * answer within the agent's request timeout with a {@link java.util.concurrent.TimeoutException}.
+ * answer within the agent's request timeout (for a permission or elicitation request, its
+ * {@code userResponseTimeout} when set) with a {@link java.util.concurrent.TimeoutException}.
  * Nothing is sent until the {@code Mono} is subscribed, and a request still waiting when the SDK
  * cancels the prompt handler is cancelled with it. The requests carry their own session ID, which
  * should be the prompt's ({@link PromptContext#getSessionId()}).

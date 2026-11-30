@@ -196,6 +196,7 @@ Run time:
 |---|---|---|
 | `quarkus.acp.handler-executor` | `managed` | `managed` or `virtual` (JDK 21+, else as `managed`): where handlers and client transports run |
 | `quarkus.acp.agent.request-timeout` | SDK default | agent requests to the client |
+| `quarkus.acp.agent.user-response-timeout` | the request timeout | agent requests that wait for the user: permission and elicitation; `0s` for no limit |
 | `quarkus.acp.agent.cancel-grace-period` | SDK default | |
 | `quarkus.acp.agent.max-prompt-duration` | none | |
 | `quarkus.acp.agent.shutdown-on-transport-end` | `true` | stdio only: exit when input ends |

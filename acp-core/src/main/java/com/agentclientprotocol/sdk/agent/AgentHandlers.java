@@ -10,6 +10,7 @@ import java.util.Map;
 
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 /**
@@ -98,6 +99,28 @@ final class AgentHandlers {
 		copy.requests.putAll(this.requests);
 		copy.notifications.putAll(this.notifications);
 		return copy;
+	}
+
+	/**
+	 * A copy with the handlers a built agent has when its builder registered none for them:
+	 * {@code initialize}, answered with the capabilities the registered handlers imply
+	 * ({@link DefaultInitialize}), and {@code session/new}, answered with a generated session ID,
+	 * since every agent must support it (ACP v1, initialization, baseline).
+	 * @param agentInfo the agent's name and version for the default {@code initialize} answer
+	 * @return the handlers a built agent serves
+	 */
+	AgentHandlers withDefaults(AcpSchema.@Nullable Implementation agentInfo) {
+		java.util.Set<String> methods = requestMethods();
+		AgentHandlers built = copy();
+		if (!methods.contains(AcpSchema.METHOD_INITIALIZE)) {
+			built.request(AcpSchema.METHOD_INITIALIZE, new TypeRef<AcpSchema.InitializeRequest>() {
+			}, (request, agent) -> Mono.just(DefaultInitialize.respond(methods, agentInfo, request)));
+		}
+		if (!methods.contains(AcpSchema.METHOD_SESSION_NEW)) {
+			built.request(AcpSchema.METHOD_SESSION_NEW, new TypeRef<AcpSchema.NewSessionRequest>() {
+			}, (request, agent) -> Mono.fromSupplier(AcpSchema.NewSessionResponse::withGeneratedId));
+		}
+		return built;
 	}
 
 	/** The request methods with a registered handler. */

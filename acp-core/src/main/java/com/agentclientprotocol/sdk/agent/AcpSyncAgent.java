@@ -35,8 +35,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Each call blocks on the asynchronous agent's {@code Mono} ({@link #async()} returns that
  * agent) for at most the block timeout, 5 minutes unless given to the constructor. Requests to the
- * client usually end sooner, at the builder's request timeout (60 seconds by default). Either
- * timeout throws {@link com.agentclientprotocol.sdk.error.AcpTimeoutException}, whose cause is the
+ * client usually end sooner, at the builder's request timeout (60 seconds by default), or for
+ * {@link #requestPermission} and {@link #createElicitation} at its {@code userResponseTimeout}.
+ * When the synchronous builder was given a {@code userResponseTimeout}, those two calls have no
+ * block timeout of their own, so a user may take longer than 5 minutes. Either timeout throws {@link com.agentclientprotocol.sdk.error.AcpTimeoutException}, whose cause is the
  * {@link java.util.concurrent.TimeoutException}; an interrupt of the waiting thread throws
  * {@link java.util.concurrent.CancellationException} and leaves the interrupt flag set. Other
  * failures are thrown as they are:
@@ -63,6 +65,9 @@ public class AcpSyncAgent implements AutoCloseable {
 
 	private final Duration blockTimeout;
 
+	/** The most a call that waits for the user blocks; null for no limit of its own. */
+	private final @Nullable Duration userResponseBlockTimeout;
+
 	/**
 	 * Wraps an asynchronous agent with blocking calls that wait at most 5 minutes. The synchronous
 	 * builder uses this; call it yourself for a blocking view of an agent built with
@@ -80,8 +85,33 @@ public class AcpSyncAgent implements AutoCloseable {
 	 * {@link #run()}, which wait without limit
 	 */
 	public AcpSyncAgent(AcpAsyncAgent asyncAgent, Duration blockTimeout) {
+		this(asyncAgent, blockTimeout, blockTimeout);
+	}
+
+	/**
+	 * As {@link #AcpSyncAgent(AcpAsyncAgent)}, for the synchronous builder. When the builder was
+	 * given a user response timeout, the calls that wait for the user block without a limit of
+	 * their own, since the agent's request already ends at that timeout.
+	 * @param asyncAgent the agent to wrap
+	 * @param unboundedUserCalls whether the calls that wait for the user have no block timeout
+	 */
+	AcpSyncAgent(AcpAsyncAgent asyncAgent, boolean unboundedUserCalls) {
+		this(asyncAgent, DEFAULT_BLOCK_TIMEOUT, unboundedUserCalls ? null : DEFAULT_BLOCK_TIMEOUT);
+	}
+
+	/**
+	 * Wraps an asynchronous agent with blocking calls that wait at most {@code blockTimeout}, and
+	 * calls that wait for the user at most {@code userResponseBlockTimeout}.
+	 */
+	AcpSyncAgent(AcpAsyncAgent asyncAgent, Duration blockTimeout, @Nullable Duration userResponseBlockTimeout) {
 		this.asyncAgent = asyncAgent;
 		this.blockTimeout = blockTimeout;
+		this.userResponseBlockTimeout = userResponseBlockTimeout;
+	}
+
+	/** The most a call that waits for the user blocks; null for no limit of its own. */
+	@Nullable Duration userResponseBlockTimeout() {
+		return this.userResponseBlockTimeout;
 	}
 
 	/**
@@ -198,7 +228,7 @@ public class AcpSyncAgent implements AutoCloseable {
 	 * cancelled the prompt turn
 	 */
 	public AcpSchema.RequestPermissionResponse requestPermission(AcpSchema.RequestPermissionRequest request) {
-		return SyncBlocking.awaitResponse(asyncAgent.requestPermission(request), blockTimeout);
+		return SyncBlocking.awaitResponse(asyncAgent.requestPermission(request), userResponseBlockTimeout);
 	}
 
 	/**
@@ -292,7 +322,7 @@ public class AcpSyncAgent implements AutoCloseable {
 	 * advertise the request's mode
 	 */
 	public AcpSchema.CreateElicitationResponse createElicitation(AcpSchema.CreateElicitationRequest request) {
-		return SyncBlocking.awaitResponse(asyncAgent.createElicitation(request), blockTimeout);
+		return SyncBlocking.awaitResponse(asyncAgent.createElicitation(request), userResponseBlockTimeout);
 	}
 
 	/**

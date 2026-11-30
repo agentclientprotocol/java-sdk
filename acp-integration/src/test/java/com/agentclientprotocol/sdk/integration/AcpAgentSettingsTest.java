@@ -19,6 +19,7 @@ class AcpAgentSettingsTest {
 		AcpAgentSettings settings = AcpAgentSettings.builder().build();
 		assertThat(settings.enabled()).isTrue();
 		assertThat(settings.requestTimeout()).isNull();
+		assertThat(settings.userResponseTimeout()).isNull();
 		assertThat(settings.cancelGracePeriod()).isNull();
 		assertThat(settings.maxPromptDuration()).isNull();
 		assertThat(settings.shutdownOnTransportEnd()).isTrue();
@@ -34,7 +35,8 @@ class AcpAgentSettingsTest {
 	@Test
 	void everyKeyBinds() {
 		AcpAgentSettings settings = AcpAgentSettings.from(MapSettingsSource.of("acp.agent.enabled", "FALSE",
-				"acp.agent.request-timeout", "7s", "acp.agent.cancel-grace-period", "PT3S",
+				"acp.agent.request-timeout", "7s", "acp.agent.user-response-timeout", "15m",
+				"acp.agent.cancel-grace-period", "PT3S",
 				"acp.agent.max-prompt-duration", "2m", "acp.agent.shutdown-on-transport-end", "false",
 				"acp.agent.transport.type", "WebSocket", "acp.agent.transport.http.path", "/agents/acp",
 				"acp.agent.transport.http.max-post-body-size", "2MB", "acp.agent.transport.http.keep-alive-interval",
@@ -49,6 +51,7 @@ class AcpAgentSettingsTest {
 				"https://a.example, https://b.example"), "acp.agent.");
 		assertThat(settings.enabled()).isFalse();
 		assertThat(settings.requestTimeout()).isEqualTo(Duration.ofSeconds(7));
+		assertThat(settings.userResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
 		assertThat(settings.cancelGracePeriod()).isEqualTo(Duration.ofSeconds(3));
 		assertThat(settings.maxPromptDuration()).isEqualTo(Duration.ofMinutes(2));
 		assertThat(settings.shutdownOnTransportEnd()).isFalse();

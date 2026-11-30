@@ -334,7 +334,8 @@ value the SDK refuses, such as a negative duration, fails the startup.
 | Property | Default | Meaning, and what it maps to |
 |---|---|---|
 | `enabled` | `true` | Serve the `@AcpAgent` bean. `false`: see [Switching off](#switching-off). |
-| `request-timeout` | `60s` (SDK) | How long a request the agent sends to the client, such as a permission request or a file read, waits for its answer. `AcpAgentSupport.Builder.requestTimeout`. |
+| `request-timeout` | `60s` (SDK) | How long a request the agent sends to the client, such as a file read or a terminal call, waits for its answer; also a permission or elicitation request unless `user-response-timeout` is set. `AcpAgentSupport.Builder.requestTimeout`. |
+| `user-response-timeout` | the request timeout (SDK) | How long a request that waits for the user, a permission request or an elicitation, waits for the answer. A person may take minutes while a file read should fail fast, so set this longer than `request-timeout`. `0` for no limit. `AcpAgentSupport.Builder.userResponseTimeout`. |
 | `cancel-grace-period` | `60s` (SDK) | How long a `@Prompt` method has to return after `session/cancel`. When it passes, the agent answers the prompt `cancelled` itself and interrupts the method's thread. `0` for no limit. `AcpAgentSupport.Builder.cancelGracePeriod`. |
 | `max-prompt-duration` | none (SDK) | How long a prompt turn may run before the agent answers it with error `-32800`. `0` for no limit. `AcpAgentSupport.Builder.maxPromptDuration`. |
 | `shutdown-on-transport-end` | `true` | Close the application context when the stdio transport ends on its own: the client closed the agent's standard input and every answer has been written. Stdio only: the end of the in-process connection, of another `AcpAgentTransport` bean of your own, or of a client's HTTP connection never closes the context. `AcpAgentSettings.shutsDownWhenEnded`. |

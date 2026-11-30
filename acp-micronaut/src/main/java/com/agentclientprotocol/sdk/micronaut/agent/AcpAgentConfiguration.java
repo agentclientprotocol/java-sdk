@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
  * <pre>
  * acp.agent.enabled                      true
  * acp.agent.request-timeout              60s     agent-to-client requests
+ * acp.agent.user-response-timeout        (unset) the request timeout; permission and elicitation
  * acp.agent.cancel-grace-period          60s     after session/cancel, then answer "cancelled"
  * acp.agent.max-prompt-duration          0s      none; else answer -32800 after it
  * acp.agent.shutdown-on-transport-end    true    close the context when stdio input ends
@@ -62,6 +63,8 @@ public class AcpAgentConfiguration {
 	private boolean enabled = true;
 
 	private Duration requestTimeout = Duration.ofSeconds(60);
+
+	private @Nullable Duration userResponseTimeout;
 
 	private Duration cancelGracePeriod = Duration.ofSeconds(60);
 
@@ -109,6 +112,29 @@ public class AcpAgentConfiguration {
 	 */
 	public void setRequestTimeout(Duration requestTimeout) {
 		this.requestTimeout = requestTimeout;
+	}
+
+	/**
+	 * Returns how long a request the agent sends to the client that waits for the user, a
+	 * permission request or an elicitation, waits for its answer
+	 * ({@code acp.agent.user-response-timeout}). A person may take minutes, while a file read should
+	 * fail fast, so this is separate from {@link #getRequestTimeout()}. Default: unset, the SDK's
+	 * default, which is the request timeout; zero turns the limit off. Maps to
+	 * {@code AcpAgentSupport.Builder.userResponseTimeout}.
+	 * @return the user response timeout, or {@code null} when unset
+	 */
+	public @Nullable Duration getUserResponseTimeout() {
+		return userResponseTimeout;
+	}
+
+	/**
+	 * Sets how long a permission or elicitation request waits for the user's answer; unset, the
+	 * request timeout applies, and zero means no limit.
+	 * @param userResponseTimeout the user response timeout; zero for none, null for the request
+	 * timeout
+	 */
+	public void setUserResponseTimeout(@Nullable Duration userResponseTimeout) {
+		this.userResponseTimeout = userResponseTimeout;
 	}
 
 	/**
@@ -224,6 +250,7 @@ public class AcpAgentConfiguration {
 		return AcpAgentSettings.builder()
 			.enabled(enabled)
 			.requestTimeout(requestTimeout)
+			.userResponseTimeout(userResponseTimeout)
 			.cancelGracePeriod(cancelGracePeriod)
 			.maxPromptDuration(maxPromptDuration)
 			.shutdownOnTransportEnd(shutdownOnTransportEnd)

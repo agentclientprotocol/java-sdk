@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
@@ -229,11 +230,10 @@ public class AcpAgentSupport implements AutoCloseable {
 		if (handlerExecutor != null) {
 			agentBuilder.handlerExecutor(handlerExecutor);
 		}
-		// Unset, the agent builder's default applies: the SDK has one default request timeout.
-		Duration requestTimeout = definition.requestTimeout();
-		if (requestTimeout != null) {
-			agentBuilder.requestTimeout(requestTimeout);
-		}
+		// Unset, the agent builder's default applies: the SDK has one default request timeout,
+		// and the user response timeout defaults to it.
+		Optional.ofNullable(definition.requestTimeout()).ifPresent(agentBuilder::requestTimeout);
+		Optional.ofNullable(definition.userResponseTimeout()).ifPresent(agentBuilder::userResponseTimeout);
 
 		// Wire discovered handlers to the agent builder
 		wireHandlers(agentBuilder);
@@ -603,8 +603,8 @@ public class AcpAgentSupport implements AutoCloseable {
 	private record Definition(Map<String, AcpHandlerMethod> handlers, AgentAdvertisement advertisement,
 			ArgumentResolverComposite argumentResolvers,
 			ReturnValueHandlerComposite returnValueHandlers, List<AcpInterceptor> interceptors,
-			@Nullable Duration requestTimeout, Duration cancelGracePeriod, Duration maxPromptDuration,
-			@Nullable ExecutorService handlerExecutor) {
+			@Nullable Duration requestTimeout, @Nullable Duration userResponseTimeout, Duration cancelGracePeriod,
+			Duration maxPromptDuration, @Nullable ExecutorService handlerExecutor) {
 	}
 
 	// ========== BUILDER ==========
@@ -637,6 +637,9 @@ public class AcpAgentSupport implements AutoCloseable {
 
 		/** Null for the SDK's default, which the agent builder applies. */
 		private @Nullable Duration requestTimeout;
+
+		/** Null for the SDK's default, the request timeout, which the agent builder applies. */
+		private @Nullable Duration userResponseTimeout;
 
 		private Duration cancelGracePeriod = PromptTimeouts.DEFAULT_CANCEL_GRACE_PERIOD;
 
@@ -740,6 +743,22 @@ public class AcpAgentSupport implements AutoCloseable {
 		 */
 		public Builder requestTimeout(@Nullable Duration timeout) {
 			this.requestTimeout = timeout;
+			return this;
+		}
+
+		/**
+		 * Sets how long the agent waits for the client to answer a request that waits for the
+		 * user: a permission request or an elicitation. A person may take minutes, while a file
+		 * read should fail fast, so this is separate from {@link #requestTimeout(Duration)}. The
+		 * default is the request timeout; {@link Duration#ZERO} waits without a limit. See
+		 * {@link AcpAgent.SyncAgentBuilder#userResponseTimeout(Duration)}.
+		 * @param timeout the timeout, zero for none, or {@code null} for the request timeout
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code timeout} is negative
+		 */
+		public Builder userResponseTimeout(@Nullable Duration timeout) {
+			Assert.isTrue(timeout == null || !timeout.isNegative(), "The userResponseTimeout must not be negative");
+			this.userResponseTimeout = timeout;
 			return this;
 		}
 
@@ -899,7 +918,7 @@ public class AcpAgentSupport implements AutoCloseable {
 			AgentAdvertisement advertisement = AgentAdvertisement.of(List.copyOf(agentClasses), handlers,
 					HANDLER_ANNOTATIONS);
 			return new Definition(handlers, advertisement, argumentResolvers, returnValueHandlers,
-					List.copyOf(interceptors), requestTimeout, cancelGracePeriod, maxPromptDuration,
+					List.copyOf(interceptors), requestTimeout, userResponseTimeout, cancelGracePeriod, maxPromptDuration,
 					handlerExecutor);
 		}
 

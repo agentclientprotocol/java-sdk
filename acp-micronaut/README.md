@@ -103,6 +103,7 @@ public final class Application {
 |---|---|---|
 | `acp.agent.enabled` | `true` | serve the `@AcpAgent` bean |
 | `acp.agent.request-timeout` | `60s` | agent-to-client requests |
+| `acp.agent.user-response-timeout` | the request timeout | agent-to-client requests that wait for the user: permission and elicitation; `0s` for no limit |
 | `acp.agent.cancel-grace-period` | `60s` | after `session/cancel`, the SDK answers `cancelled` itself; `0s` for never |
 | `acp.agent.max-prompt-duration` | `0s` (none) | a longer prompt is answered `-32800` |
 | `acp.agent.shutdown-on-transport-end` | `true` | close the context when the stdio input ends |

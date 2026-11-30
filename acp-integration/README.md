@@ -36,6 +36,7 @@ plain key/value configuration with `from(SettingsSource, prefix)`:
 |---|---|
 | `enabled` | `true` |
 | `request-timeout`, `cancel-grace-period`, `max-prompt-duration` | SDK defaults |
+| `user-response-timeout` | the request timeout: how long a permission or elicitation request waits for the user; `0` for no limit |
 | `shutdown-on-transport-end` | `true`: stop the application when stdio input ends |
 | `transport.type` | `stdio`; `http` (or `websocket`, the same) for Streamable HTTP and WebSocket. The SDK's listener takes WebSocket upgrades on the endpoint's path; the servlet in a framework's Servlet container does not, so there `websocket` serves HTTP/SSE only, unless the framework routes the upgrades itself (Quarkus does) |
 | `transport.http.path` | `/acp` |

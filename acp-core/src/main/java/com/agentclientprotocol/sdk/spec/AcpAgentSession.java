@@ -424,6 +424,27 @@ public class AcpAgentSession implements AcpSession {
 	}
 
 	/**
+	 * Sends a JSON-RPC request to the client with a timeout of its own instead of the session's
+	 * request timeout. The agent sends the requests that wait for the user this way
+	 * ({@code session/request_permission}, {@code elicitation/create}), with its builder's
+	 * {@code userResponseTimeout}. When {@code timeout} passes, the request fails with a
+	 * {@link java.util.concurrent.TimeoutException} and the client is sent a
+	 * {@code $/cancel_request}, as with the request timeout.
+	 * @param <T> the type of the expected response
+	 * @param method the name of the method to call on the client
+	 * @param requestParams the parameters to send with the request
+	 * @param typeRef the TypeReference describing the expected response type
+	 * @param timeout how long to wait for the response; {@code null} waits until it arrives, the
+	 * caller disposes the request, or the transport fails
+	 * @return a Mono that will emit the response when received; an error response fails it with
+	 * {@link AcpError}
+	 */
+	public <T> Mono<T> sendRequest(String method, Object requestParams, TypeRef<T> typeRef,
+			@Nullable Duration timeout) {
+		return this.outbound.sendRequest(method, requestParams, typeRef, timeout);
+	}
+
+	/**
 	 * Checks if there is an active prompt being processed.
 	 * @return true if a prompt is currently active
 	 */

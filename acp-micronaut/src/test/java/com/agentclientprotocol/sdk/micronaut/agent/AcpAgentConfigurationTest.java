@@ -25,6 +25,8 @@ class AcpAgentConfigurationTest {
 			AcpAgentConfiguration config = context.getBean(AcpAgentConfiguration.class);
 			assertThat(config.isEnabled()).isTrue();
 			assertThat(config.getRequestTimeout()).isEqualTo(Duration.ofSeconds(60));
+			assertThat(config.getUserResponseTimeout()).isNull();
+			assertThat(config.toSettings().userResponseTimeout()).isNull();
 			assertThat(config.getCancelGracePeriod()).isEqualTo(Duration.ofSeconds(60));
 			assertThat(config.getMaxPromptDuration()).isEqualTo(Duration.ZERO);
 			assertThat(config.isShutdownOnTransportEnd()).isTrue();
@@ -51,7 +53,8 @@ class AcpAgentConfigurationTest {
 	@Test
 	void everySettingBinds() {
 		Map<String, Object> properties = Map.ofEntries(Map.entry("acp.agent.enabled", "false"),
-				Map.entry("acp.agent.request-timeout", "7s"), Map.entry("acp.agent.cancel-grace-period", "3s"),
+				Map.entry("acp.agent.request-timeout", "7s"), Map.entry("acp.agent.user-response-timeout", "15m"),
+				Map.entry("acp.agent.cancel-grace-period", "3s"),
 				Map.entry("acp.agent.max-prompt-duration", "2m"),
 				Map.entry("acp.agent.shutdown-on-transport-end", "false"), Map.entry("acp.agent.shutdown-timeout", "6s"),
 				Map.entry("acp.agent.transport.type", "http"), Map.entry("acp.agent.transport.http.listener.port", "9123"),
@@ -72,6 +75,8 @@ class AcpAgentConfigurationTest {
 			AcpAgentConfiguration config = context.getBean(AcpAgentConfiguration.class);
 			assertThat(config.isEnabled()).isFalse();
 			assertThat(config.getRequestTimeout()).isEqualTo(Duration.ofSeconds(7));
+			assertThat(config.getUserResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
+			assertThat(config.toSettings().userResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
 			assertThat(config.getCancelGracePeriod()).isEqualTo(Duration.ofSeconds(3));
 			assertThat(config.getMaxPromptDuration()).isEqualTo(Duration.ofMinutes(2));
 			assertThat(config.isShutdownOnTransportEnd()).isFalse();

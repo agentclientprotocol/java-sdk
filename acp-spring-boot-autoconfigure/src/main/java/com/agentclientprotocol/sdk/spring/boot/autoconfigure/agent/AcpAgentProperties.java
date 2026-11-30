@@ -49,6 +49,13 @@ public class AcpAgentProperties {
 	private @Nullable Duration requestTimeout;
 
 	/**
+	 * How long a request the agent sends to the client that waits for the user, a permission
+	 * request or an elicitation, waits for its answer. Unset keeps the SDK default, the request
+	 * timeout; zero for none.
+	 */
+	private @Nullable Duration userResponseTimeout;
+
+	/**
 	 * How long a @Prompt method has to return after session/cancel before the agent answers the
 	 * prompt "cancelled" itself. Unset keeps the SDK default, 60 seconds; zero for none.
 	 */
@@ -116,6 +123,27 @@ public class AcpAgentProperties {
 	 */
 	public void setRequestTimeout(@Nullable Duration requestTimeout) {
 		this.requestTimeout = requestTimeout;
+	}
+
+	/**
+	 * Returns how long a request the agent sends to the client that waits for the user, a
+	 * permission request or an elicitation, waits for its answer
+	 * ({@code spring.acp.agent.user-response-timeout}). A person may take minutes, while a file read
+	 * should fail fast, so this is separate from {@link #getRequestTimeout()}. Default: unset, which
+	 * keeps the SDK's default, the request timeout; zero turns the limit off. Maps to
+	 * {@code AcpAgentSupport.Builder.userResponseTimeout}.
+	 * @return the timeout, or {@code null} when unset
+	 */
+	public @Nullable Duration getUserResponseTimeout() {
+		return userResponseTimeout;
+	}
+
+	/**
+	 * Sets {@code spring.acp.agent.user-response-timeout}; see {@link #getUserResponseTimeout()}.
+	 * @param userResponseTimeout the timeout, zero for none, or {@code null} for the SDK's default
+	 */
+	public void setUserResponseTimeout(@Nullable Duration userResponseTimeout) {
+		this.userResponseTimeout = userResponseTimeout;
 	}
 
 	/**
@@ -247,6 +275,7 @@ public class AcpAgentProperties {
 		return AcpAgentSettings.builder()
 			.enabled(enabled)
 			.requestTimeout(requestTimeout)
+			.userResponseTimeout(userResponseTimeout)
 			.cancelGracePeriod(cancelGracePeriod)
 			.maxPromptDuration(maxPromptDuration)
 			.shutdownOnTransportEnd(shutdownOnTransportEnd)

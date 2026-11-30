@@ -24,6 +24,8 @@ class AcpAgentPropertiesTests {
 			assertThat(props.isEnabled()).isTrue();
 			// Unset: the SDK default
 			assertThat(props.getRequestTimeout()).isNull();
+			assertThat(props.getUserResponseTimeout()).isNull();
+			assertThat(props.toSettings().userResponseTimeout()).isNull();
 			assertThat(props.getTransport().getType()).isNull();
 		});
 	}
@@ -41,6 +43,15 @@ class AcpAgentPropertiesTests {
 		this.runner.withPropertyValues("spring.acp.agent.request-timeout=5m").run(context -> {
 			AcpAgentProperties props = context.getBean(AcpAgentProperties.class);
 			assertThat(props.getRequestTimeout()).isEqualTo(Duration.ofMinutes(5));
+		});
+	}
+
+	@Test
+	void userResponseTimeout() {
+		this.runner.withPropertyValues("spring.acp.agent.user-response-timeout=15m").run(context -> {
+			AcpAgentProperties props = context.getBean(AcpAgentProperties.class);
+			assertThat(props.getUserResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
+			assertThat(props.toSettings().userResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
 		});
 	}
 

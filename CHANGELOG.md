@@ -30,13 +30,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`AcpAgentTransport.principal()`**, the user the host authenticated for the connection: null by default, as for
   stdio and the in-process transport. `RemoteAcpConnection` takes it in a new constructor and returns it from
   `principal()`; the HTTP endpoint gives each connection the principal of the request that opened it.
+- **A separate timeout for the requests that wait for the user.** `userResponseTimeout` bounds how long the
+  agent waits for an answer to `session/request_permission` and `elicitation/create`, so a person can take
+  minutes while a file read, a terminal call or an extension request still fails at `requestTimeout`. Set it
+  on `AcpAgent.AsyncAgentBuilder`, `AcpAgent.SyncAgentBuilder`, `AcpAgentSupport.Builder` and
+  `AcpAgentSettings.Builder`, or with `spring.acp.agent.user-response-timeout`,
+  `acp.agent.user-response-timeout` (Micronaut) or `quarkus.acp.agent.user-response-timeout`. Unset, these
+  requests wait for `requestTimeout`, as before; `0` waits without a limit. Once set on the synchronous
+  builder, `AcpSyncAgent.requestPermission` and `createElicitation` are no longer also cut off by that
+  agent's 5 minute block timeout. `AcpAgentSession.sendRequest` gains an overload with a timeout of its own,
+  as `AcpClientSession` has. This limit is Java SDK policy; ACP defines none.
 
 ### Changed
 
-- **An HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection to the
+- **Breaking: an HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection to the
   principal of its `initialize` POST, and a WebSocket connection to that of its handshake. A later POST, GET or DELETE
   on the connection whose principal differs (by `getName()`; an unauthenticated request and an authenticated one differ
   too) is refused with 403 before anything is done for it. Before, any request that named the connection id was served.
+- **Breaking: `AcpAgentSettings` has a new component, `userResponseTimeout`, after `requestTimeout`.** Code
+  that calls the record's constructor directly adds the argument (`null` keeps the SDK default); code that
+  uses `AcpAgentSettings.builder()` is unaffected.
+
+### Fixed
+
+- The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
 
 ## [0.82.0] - 2026-11-28
 

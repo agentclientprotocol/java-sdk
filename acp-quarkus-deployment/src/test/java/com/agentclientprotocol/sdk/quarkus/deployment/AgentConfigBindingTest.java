@@ -12,6 +12,7 @@ import com.agentclientprotocol.sdk.annotation.Prompt;
 import com.agentclientprotocol.sdk.integration.AcpTransportType;
 import com.agentclientprotocol.sdk.quarkus.AcpBuildTimeConfig;
 import com.agentclientprotocol.sdk.quarkus.AcpRuntimeConfig;
+import com.agentclientprotocol.sdk.quarkus.runtime.AcpSettings;
 import com.agentclientprotocol.sdk.quarkus.runtime.AcpVertxHost;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import io.quarkus.test.QuarkusUnitTest;
@@ -36,6 +37,7 @@ class AgentConfigBindingTest {
 		.overrideConfigKey("quarkus.acp.agent.transport.type", "http")
 		.overrideConfigKey("quarkus.acp.agent.transport.http.path", "/configured")
 		.overrideConfigKey("quarkus.acp.agent.request-timeout", "42s")
+		.overrideConfigKey("quarkus.acp.agent.user-response-timeout", "15m")
 		.overrideConfigKey("quarkus.acp.agent.cancel-grace-period", "7s")
 		.overrideConfigKey("quarkus.acp.agent.max-prompt-duration", "5m")
 		.overrideConfigKey("quarkus.acp.agent.shutdown-on-transport-end", "false")
@@ -67,6 +69,8 @@ class AgentConfigBindingTest {
 
 		AcpRuntimeConfig.Agent agent = runtime.agent();
 		assertThat(agent.requestTimeout()).contains(Duration.ofSeconds(42));
+		assertThat(agent.userResponseTimeout()).contains(Duration.ofMinutes(15));
+		assertThat(AcpSettings.agent(buildTime, runtime).userResponseTimeout()).isEqualTo(Duration.ofMinutes(15));
 		assertThat(agent.cancelGracePeriod()).contains(Duration.ofSeconds(7));
 		assertThat(agent.maxPromptDuration()).contains(Duration.ofMinutes(5));
 		assertThat(agent.shutdownOnTransportEnd()).isFalse();

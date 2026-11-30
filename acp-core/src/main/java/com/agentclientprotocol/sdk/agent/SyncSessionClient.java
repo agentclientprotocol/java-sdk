@@ -27,7 +27,8 @@ import org.jspecify.annotations.Nullable;
  * {@link com.agentclientprotocol.sdk.error.AcpCapabilityException} for a capability the client did
  * not advertise (nothing is sent), an {@link com.agentclientprotocol.sdk.spec.AcpError} for an
  * error answer, and an {@link com.agentclientprotocol.sdk.error.AcpTimeoutException} once the
- * agent's request timeout passes. When the SDK cancels the handler, a call blocked at that moment
+ * agent's request timeout passes (for a permission or elicitation request, its
+ * {@code userResponseTimeout} when set). When the SDK cancels the handler, a call blocked at that moment
  * throws {@link java.util.concurrent.CancellationException} and leaves the thread's interrupt flag
  * set.
  *
@@ -62,7 +63,8 @@ public interface SyncSessionClient {
 
 	/**
 	 * Asks the client to let the user approve a tool call ({@code session/request_permission}) and
-	 * waits for the user's choice, within the agent's request timeout. Every client handles this
+	 * waits for the user's choice, within the agent's user response timeout (its request timeout
+	 * unless the builder's {@code userResponseTimeout} is set). Every client handles this
 	 * request, so no capability is checked.
 	 * @param request the session, the tool call and the permission options
 	 * @return the user's choice: the selected option, or a cancelled outcome when the client

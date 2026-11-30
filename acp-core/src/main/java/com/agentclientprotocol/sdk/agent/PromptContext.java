@@ -41,7 +41,8 @@ import reactor.core.publisher.Mono;
  * elicitation mode) fails with {@link com.agentclientprotocol.sdk.error.AcpCapabilityException}
  * without being sent; check {@link #getClientCapabilities()} first. An error answer fails the
  * {@code Mono} with {@link com.agentclientprotocol.sdk.spec.AcpError}, and no answer within the
- * agent's request timeout fails it with a {@link java.util.concurrent.TimeoutException} (the
+ * agent's request timeout (for a permission or elicitation request, its
+ * {@code userResponseTimeout} when set) fails it with a {@link java.util.concurrent.TimeoutException} (the
  * blocking {@link SyncPromptContext} throws an
  * {@link com.agentclientprotocol.sdk.error.AcpTimeoutException} wrapping it instead). When the
  * SDK cancels the handler (after the cancel grace period, or for a {@code $/cancel_request}), it

@@ -40,8 +40,9 @@ class ConfigurationMetadataTests {
 			names.add(name);
 			assertThat(property.path("description").asString()).as(name).isNotBlank();
 		}
-		assertThat(names).hasSize(36).allMatch(name -> name.startsWith("spring.acp."));
-		assertThat(names).contains("spring.acp.agent.transport.http.shutdown-timeout",
+		assertThat(names).hasSize(37).allMatch(name -> name.startsWith("spring.acp."));
+		assertThat(names).contains("spring.acp.agent.user-response-timeout",
+				"spring.acp.agent.transport.http.shutdown-timeout",
 				"spring.acp.agent.transport.http.web-socket-idle-timeout",
 				"spring.acp.agent.transport.http.initialize-timeout",
 				"spring.acp.client.transport.websocket.connect-timeout", "spring.acp.client.transport.stdio.env");

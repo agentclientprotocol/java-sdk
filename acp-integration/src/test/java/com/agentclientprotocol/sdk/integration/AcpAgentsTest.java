@@ -24,6 +24,7 @@ class AcpAgentsTest {
 		TestAgents.RecordingInterceptor interceptor = new TestAgents.RecordingInterceptor();
 		AcpAgentSettings settings = AcpAgentSettings.builder()
 			.requestTimeout(Duration.ofSeconds(5))
+			.userResponseTimeout(Duration.ofMinutes(15))
 			.cancelGracePeriod(Duration.ofSeconds(1))
 			.maxPromptDuration(Duration.ofMinutes(1))
 			.build();

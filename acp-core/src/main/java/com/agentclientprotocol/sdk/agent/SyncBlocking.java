@@ -25,7 +25,7 @@ final class SyncBlocking {
 		return requireResponse(SyncCalls.block(response));
 	}
 
-	static <T> T awaitResponse(Mono<T> response, Duration timeout) {
+	static <T> T awaitResponse(Mono<T> response, @Nullable Duration timeout) {
 		return requireResponse(SyncCalls.block(response, timeout));
 	}
 

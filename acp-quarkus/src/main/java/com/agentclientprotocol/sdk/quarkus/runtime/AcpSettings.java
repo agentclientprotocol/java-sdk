@@ -42,6 +42,7 @@ public final class AcpSettings {
 		AcpAgentSettings.Builder builder = limits(AcpAgentSettings.builder(), agent.transport().http())
 			.enabled(buildTime.agent().enabled())
 			.requestTimeout(agent.requestTimeout().orElse(null))
+			.userResponseTimeout(agent.userResponseTimeout().orElse(null))
 			.cancelGracePeriod(agent.cancelGracePeriod().orElse(null))
 			.maxPromptDuration(agent.maxPromptDuration().orElse(null))
 			.shutdownOnTransportEnd(agent.shutdownOnTransportEnd())

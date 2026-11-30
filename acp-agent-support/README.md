@@ -485,7 +485,8 @@ AcpAsyncClient client = AcpClient.async(pair.clientTransport()).build();
 ```java
 AcpAgentSupport.create(agentInstance)      // Start with agent instance
     .transport(transport)                   // Required: set transport
-    .requestTimeout(Duration.ofSeconds(60)) // Optional: request timeout (default: 30s)
+    .requestTimeout(Duration.ofSeconds(60)) // Optional: request timeout (default: 60s)
+    .userResponseTimeout(Duration.ofMinutes(15)) // Optional: permission and elicitation requests (default: the request timeout)
     .cancelGracePeriod(Duration.ofSeconds(10)) // Optional: time a cancelled prompt has to return (default: 60s)
     .maxPromptDuration(Duration.ofMinutes(5))  // Optional: longest a prompt may run (default: none)
     .interceptor(interceptor)               // Optional: add interceptor

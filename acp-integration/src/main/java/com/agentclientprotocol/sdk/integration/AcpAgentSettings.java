@@ -29,6 +29,7 @@ import org.jspecify.annotations.Nullable;
  * <pre>
  * enabled                                               true
  * request-timeout                                       SDK default, 60s (agent-to-client requests)
+ * user-response-timeout                                 SDK default, the request timeout (permission, elicitation)
  * cancel-grace-period                                   SDK default, 60s
  * max-prompt-duration                                   SDK default (none)
  * shutdown-on-transport-end                             true
@@ -46,12 +47,15 @@ import org.jspecify.annotations.Nullable;
  * <p>The framework, not this record, acts on {@code enabled} (no agent when false) and
  * {@code shutdownOnTransportEnd} (which {@code onTransportEnd} action it gives an
  * {@link AcpAgentHost}). The record checks only that its parts are present; the SDK builders
- * reject a negative grace period or prompt duration, and the HTTP options reject out-of-range
- * limits, when the agent or endpoint is built.
+ * reject a negative user response timeout, grace period or prompt duration, and the HTTP options
+ * reject out-of-range limits, when the agent or endpoint is built.
  *
  * @param enabled whether the {@code @AcpAgent} is served
  * @param requestTimeout how long a request the agent sends to the client waits for its answer;
  * null for the SDK default
+ * @param userResponseTimeout how long a request that waits for the user (a permission request or
+ * an elicitation) waits for its answer; zero for no limit, null for the SDK default (the request
+ * timeout)
  * @param cancelGracePeriod how long a prompt handler has after {@code session/cancel}; null for
  * the SDK default
  * @param maxPromptDuration how long a prompt turn may run; null for the SDK default (no limit)
@@ -62,7 +66,7 @@ import org.jspecify.annotations.Nullable;
  * @param http the Streamable HTTP endpoint, used only when {@link #servesHttp()}
  */
 public record AcpAgentSettings(boolean enabled, @Nullable Duration requestTimeout,
-		@Nullable Duration cancelGracePeriod, @Nullable Duration maxPromptDuration, boolean shutdownOnTransportEnd,
+		@Nullable Duration userResponseTimeout, @Nullable Duration cancelGracePeriod, @Nullable Duration maxPromptDuration, boolean shutdownOnTransportEnd,
 		AcpTransportType transport, Http http) {
 
 	/** The default endpoint path: {@value}. */
@@ -248,6 +252,7 @@ public record AcpAgentSettings(boolean enabled, @Nullable Duration requestTimeou
 		SettingsReader read = new SettingsReader(source, prefix);
 		Builder builder = builder().enabled(read.bool("enabled", true))
 			.requestTimeout(read.duration("request-timeout"))
+			.userResponseTimeout(read.duration("user-response-timeout"))
 			.cancelGracePeriod(read.duration("cancel-grace-period"))
 			.maxPromptDuration(read.duration("max-prompt-duration"))
 			.shutdownOnTransportEnd(read.bool("shutdown-on-transport-end", true))
@@ -289,6 +294,8 @@ public record AcpAgentSettings(boolean enabled, @Nullable Duration requestTimeou
 		private boolean enabled = true;
 
 		private @Nullable Duration requestTimeout;
+
+		private @Nullable Duration userResponseTimeout;
 
 		private @Nullable Duration cancelGracePeriod;
 
@@ -348,6 +355,18 @@ public record AcpAgentSettings(boolean enabled, @Nullable Duration requestTimeou
 		 */
 		public Builder requestTimeout(@Nullable Duration requestTimeout) {
 			this.requestTimeout = requestTimeout;
+			return this;
+		}
+
+		/**
+		 * Sets how long a request the agent sends to the client that waits for the user (a
+		 * permission request, an elicitation) waits for its answer.
+		 * @param userResponseTimeout the timeout, zero for none, or null for the SDK default (the
+		 * request timeout)
+		 * @return this builder
+		 */
+		public Builder userResponseTimeout(@Nullable Duration userResponseTimeout) {
+			this.userResponseTimeout = userResponseTimeout;
 			return this;
 		}
 
@@ -563,7 +582,8 @@ public record AcpAgentSettings(boolean enabled, @Nullable Duration requestTimeou
 			Limits limits = new Limits(maxPostBodyBytes, keepAliveInterval, mailboxCapacity, maxPendingSseEvents,
 					maxWebSocketPendingFrames, maxProvisionalSessions, shutdownTimeout, webSocketIdleTimeout,
 					initializeTimeout);
-			return new AcpAgentSettings(enabled, requestTimeout, cancelGracePeriod, maxPromptDuration,
+			return new AcpAgentSettings(enabled, requestTimeout, userResponseTimeout, cancelGracePeriod,
+					maxPromptDuration,
 					shutdownOnTransportEnd, transport,
 					new Http(path, limits, new Listener(listenerHost, listenerPort, maxConcurrentStreamsPerConnection),
 							allowedOrigins));

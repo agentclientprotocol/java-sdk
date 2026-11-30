@@ -93,6 +93,10 @@ public final class AcpAgents {
 		if (requestTimeout != null) {
 			builder.requestTimeout(requestTimeout);
 		}
+		Duration userResponseTimeout = settings.userResponseTimeout();
+		if (userResponseTimeout != null) {
+			builder.userResponseTimeout(userResponseTimeout);
+		}
 		Duration cancelGracePeriod = settings.cancelGracePeriod();
 		if (cancelGracePeriod != null) {
 			builder.cancelGracePeriod(cancelGracePeriod);

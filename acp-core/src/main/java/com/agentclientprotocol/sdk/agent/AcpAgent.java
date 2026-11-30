@@ -80,7 +80,11 @@ import reactor.core.scheduler.Schedulers;
  * <h2>Timeouts and threads</h2>
  *
  * <p>Requests the agent sends the client wait at most 60 seconds unless the builder's
- * {@code requestTimeout} says otherwise, the same default as the client builders'. Asynchronous
+ * {@code requestTimeout} says otherwise, the same default as the client builders'. The requests
+ * that wait for the user, {@code session/request_permission} and {@code elicitation/create}, wait
+ * as long too unless the builder's {@code userResponseTimeout} gives them a limit of their own, so
+ * a user can take minutes to answer while a file read or a terminal call still fails fast. This
+ * split is Java SDK policy; ACP defines no timeouts. Asynchronous
  * handlers are called on the transport's thread and must not block. Synchronous handlers run on the
  * executor given to {@link SyncAgentBuilder#handlerExecutor}, by default a virtual thread per call
  * on JDK 21 and later, and before that a pool of daemon threads the SDK shares between all
@@ -1192,10 +1196,8 @@ public interface AcpAgent {
 
 		private final AcpAgentTransport transport;
 
-		/** How long the agent waits for the client's answers unless {@code requestTimeout} is set. */
-		private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(60);
-
-		private Duration requestTimeout = DEFAULT_REQUEST_TIMEOUT;
+		/** How long the agent waits for the client's answers: 60 seconds unless set. */
+		private RequestTimeouts requestTimeouts = RequestTimeouts.DEFAULTS;
 
 		private PromptTimeouts promptTimeouts = PromptTimeouts.DEFAULTS;
 
@@ -1210,18 +1212,37 @@ public interface AcpAgent {
 
 		/**
 		 * Sets how long the agent waits for the client to answer a request the agent sent: a file
-		 * read or write, a permission or elicitation request, a terminal call or an extension
-		 * request. When it passes, the call fails with a
-		 * {@link java.util.concurrent.TimeoutException} and the agent sends the client a
-		 * {@code $/cancel_request}. Default: 60 seconds.
+		 * read or write, a terminal call or an extension request, and also a permission or
+		 * elicitation request unless {@link #userResponseTimeout(Duration)} is set. When it passes,
+		 * the call fails with a {@link java.util.concurrent.TimeoutException} and the agent sends
+		 * the client a {@code $/cancel_request}. Default: 60 seconds.
 		 * It does not limit the agent's own handlers; for prompts, see {@code maxPromptDuration}.
 		 * @param timeout the timeout
 		 * @return this builder
 		 * @throws IllegalArgumentException if {@code timeout} is null
 		 */
 		public AsyncAgentBuilder requestTimeout(Duration timeout) {
-			Assert.notNull(timeout, "Timeout must not be null");
-			this.requestTimeout = timeout;
+			this.requestTimeouts = this.requestTimeouts.withRequestTimeout(timeout);
+			return this;
+		}
+
+		/**
+		 * Sets how long the agent waits for the client to answer a request that waits for the
+		 * user: a permission request ({@code session/request_permission}) or an elicitation
+		 * ({@code elicitation/create}). A person may take minutes to answer, while a request a
+		 * machine answers should fail fast, so this limit is separate from
+		 * {@link #requestTimeout(Duration)}. When it passes, the call fails with a
+		 * {@link java.util.concurrent.TimeoutException} and the agent sends the client a
+		 * {@code $/cancel_request}. Default: unset, which uses the request timeout for these
+		 * requests too; {@link Duration#ZERO} waits without a limit (a client answers a pending
+		 * permission request {@code cancelled} when the user cancels the turn). This limit is Java
+		 * SDK policy; ACP defines none.
+		 * @param timeout the timeout; zero for none
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code timeout} is null or negative
+		 */
+		public AsyncAgentBuilder userResponseTimeout(Duration timeout) {
+			this.requestTimeouts = this.requestTimeouts.withUserResponseTimeout(timeout);
 			return this;
 		}
 
@@ -1604,21 +1625,11 @@ public interface AcpAgent {
 		 * @throws IllegalStateException if no prompt handler is registered
 		 */
 		public AcpAsyncAgent build() {
-			java.util.Set<String> methods = handlers.requestMethods();
-			if (!methods.contains(AcpSchema.METHOD_SESSION_PROMPT)) {
+			if (!handlers.requestMethods().contains(AcpSchema.METHOD_SESSION_PROMPT)) {
 				throw new IllegalStateException("An agent needs a prompt handler: call promptHandler(..) before build()");
 			}
-			AgentHandlers built = handlers.copy();
-			if (!methods.contains(AcpSchema.METHOD_INITIALIZE)) {
-				built.request(AcpSchema.METHOD_INITIALIZE, new TypeRef<AcpSchema.InitializeRequest>() {
-				}, (request, agent) -> Mono.just(DefaultInitialize.respond(methods, agentInfo, request)));
-			}
-			if (!methods.contains(AcpSchema.METHOD_SESSION_NEW)) {
-				// Every agent must support session/new (ACP v1, initialization, baseline).
-				built.request(AcpSchema.METHOD_SESSION_NEW, new TypeRef<AcpSchema.NewSessionRequest>() {
-				}, (request, agent) -> Mono.fromSupplier(AcpSchema.NewSessionResponse::withGeneratedId));
-			}
-			return new DefaultAcpAsyncAgent(transport, requestTimeout, promptTimeouts, built);
+			return new DefaultAcpAsyncAgent(transport, requestTimeouts, promptTimeouts,
+					handlers.withDefaults(agentInfo));
 		}
 
 	}
@@ -1687,8 +1698,9 @@ public interface AcpAgent {
 
 		/**
 		 * Sets how long the agent waits for the client to answer a request the agent sent: a file
-		 * read or write, a permission or elicitation request, a terminal call or an extension
-		 * request. When it passes, the blocking call throws an
+		 * read or write, a terminal call or an extension request, and also a permission or
+		 * elicitation request unless {@link #userResponseTimeout(Duration)} is set. When it passes,
+		 * the blocking call throws an
 		 * {@link com.agentclientprotocol.sdk.error.AcpTimeoutException}, whose cause is the
 		 * {@link java.util.concurrent.TimeoutException}, and the agent sends the client a
 		 * {@code $/cancel_request}. Default: 60 seconds.
@@ -1699,6 +1711,29 @@ public interface AcpAgent {
 		 */
 		public SyncAgentBuilder requestTimeout(Duration timeout) {
 			asyncBuilder.requestTimeout(timeout);
+			return this;
+		}
+
+		/**
+		 * Sets how long the agent waits for the client to answer a request that waits for the
+		 * user: a permission request ({@code session/request_permission}) or an elicitation
+		 * ({@code elicitation/create}). A person may take minutes to answer, while a request a
+		 * machine answers should fail fast, so this limit is separate from
+		 * {@link #requestTimeout(Duration)}. When it passes, the blocking call throws an
+		 * {@link com.agentclientprotocol.sdk.error.AcpTimeoutException}, whose cause is the
+		 * {@link java.util.concurrent.TimeoutException}, and the agent sends the client a
+		 * {@code $/cancel_request}. Once set, the built agent's {@link AcpSyncAgent#requestPermission}
+		 * and {@link AcpSyncAgent#createElicitation} are bounded by this limit alone, not also by
+		 * that agent's 5 minute block timeout. Default: unset, which uses the request timeout for
+		 * these requests too; {@link Duration#ZERO} waits without a limit (a client answers a
+		 * pending permission request {@code cancelled} when the user cancels the turn). This limit
+		 * is Java SDK policy; ACP defines none.
+		 * @param timeout the timeout; zero for none
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code timeout} is null or negative
+		 */
+		public SyncAgentBuilder userResponseTimeout(Duration timeout) {
+			asyncBuilder.userResponseTimeout(timeout);
 			return this;
 		}
 
@@ -2069,7 +2104,8 @@ public interface AcpAgent {
 		 * @throws IllegalStateException if no prompt handler is registered
 		 */
 		public AcpSyncAgent build() {
-			return remember(new AcpSyncAgent(asyncBuilder.build()));
+			return remember(new AcpSyncAgent(asyncBuilder.build(),
+					asyncBuilder.requestTimeouts.userResponseTimeout() != null));
 		}
 
 		@Override
