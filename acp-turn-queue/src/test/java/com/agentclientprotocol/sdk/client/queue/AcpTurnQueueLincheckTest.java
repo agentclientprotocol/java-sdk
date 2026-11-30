@@ -7,6 +7,7 @@ package com.agentclientprotocol.sdk.client.queue;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
@@ -21,7 +22,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Model checks {@link AcpTurnQueue} with Lincheck: submitters, the agent answering a session's
- * running prompt, {@code cancelAll} and {@code close} race on two sessions with a bound of one
+ * running turn, {@code cancelAll} and {@code close} race on two sessions with a bound of one
  * waiting turn. The sequential specification is the queue itself run one operation at a time.
  * Checked after every interleaving: a session never had two prompts out at once, and the queue's
  * view of each session is a running turn followed by waiting ones (none once closed).
@@ -48,7 +49,12 @@ class AcpTurnQueueLincheckTest {
 		/** The prompt each session has out, answered by {@link #answer}. */
 		private final Map<String, AcpTurnQueue.TurnCallback> out = new ConcurrentHashMap<>();
 
+		/** The same prompts by request, so the agent can answer the one the queue says is running. */
+		private final Map<PromptRequest, AcpTurnQueue.TurnCallback> byRequest = new ConcurrentHashMap<>();
+
 		private volatile boolean overlapped;
+
+		private final AtomicInteger submitted = new AtomicInteger();
 
 		private final AcpTurnQueue queue = new AcpTurnQueue(this::send, 1, new TurnListener() {
 		});
@@ -57,12 +63,15 @@ class AcpTurnQueueLincheckTest {
 			if (out.putIfAbsent(request.sessionId(), done) != null) {
 				overlapped = true;
 			}
+			byRequest.put(request, done);
 		}
 
 		@Operation
 		public String submit(@Param(name = "session") int session) {
 			try {
-				queue.submit(new PromptRequest("s" + session, List.of(new TextContent("hi"))));
+				// a distinct prompt per submit: requests are records, compared by value
+				queue.submit(new PromptRequest("s" + session,
+						List.of(new TextContent("turn " + submitted.incrementAndGet()))));
 				return "OK";
 			}
 			catch (TurnQueueFullException ex) {
@@ -73,13 +82,24 @@ class AcpTurnQueueLincheckTest {
 			}
 		}
 
-		/** The agent answers the session's running prompt. */
+		/**
+		 * The agent answers the session's running turn. A turn becomes running under the queue's
+		 * lock and its prompt is sent just after the lock is released, so the agent waits for the
+		 * prompt to arrive, as a real agent answers only what it has received. Only the agent ends
+		 * a running turn, so the turn read here is still the running one when it is answered.
+		 */
 		@Operation(nonParallelGroup = "agent")
 		public boolean answer(@Param(name = "session") int session) {
-			AcpTurnQueue.TurnCallback done = out.remove("s" + session);
-			if (done == null) {
+			List<QueuedTurn> turns = queue.turns("s" + session);
+			if (turns.isEmpty()) {
 				return false;
 			}
+			PromptRequest running = turns.get(0).request();
+			AcpTurnQueue.TurnCallback done;
+			while ((done = byRequest.remove(running)) == null) {
+				Thread.onSpinWait();
+			}
+			out.remove("s" + session, done);
 			done.answered(PromptResponse.endTurn());
 			return true;
 		}
