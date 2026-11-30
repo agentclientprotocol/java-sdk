@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.agent;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
@@ -158,6 +159,17 @@ public interface PromptContext {
 	 * @return the session ID from the prompt request
 	 */
 	String getSessionId();
+
+	/**
+	 * Returns the caller of this turn: the person the prompt request names in its {@code _meta}
+	 * ({@code AcpCaller.fromMeta(request.meta())}), whom the turn's permission and elicitation
+	 * requests carry to the client. An agent that is itself the client of another agent passes it
+	 * on in the {@code _meta} of the prompt it sends there, as
+	 * {@link com.agentclientprotocol.sdk.forward.AcpForwarder} does.
+	 * @return the turn's caller, or {@code null} when the prompt request names none
+	 * @since 0.83.0
+	 */
+	@Nullable AcpCaller getCaller();
 
 	/**
 	 * Sends text to the client as an agent message chunk, the visible reply of this prompt's

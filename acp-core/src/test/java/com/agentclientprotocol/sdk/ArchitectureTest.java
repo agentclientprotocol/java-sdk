@@ -44,6 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The package structure of acp-core, as it is and as it must stay.
  *
  * <pre>
+ *                         forward
+ *                    /              \
  *   client, client.transport     agent, agent.transport
  *                  \                /
  *                   capabilities
@@ -52,6 +54,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  *                   /          \
  *                json          util
  * </pre>
+ *
+ * <p>
+ * {@code forward} sits on top: an agent that is the client of another agent needs both runtimes, and
+ * nothing depends on it.
+ * </p>
  *
  * <p>
  * {@code spec} and {@code error} form one layer, the protocol vocabulary, but dependencies
@@ -93,13 +100,16 @@ class ArchitectureTest {
 		.layer("Capabilities").definedBy("com.agentclientprotocol.sdk.capabilities..")
 		.layer("Client").definedBy("com.agentclientprotocol.sdk.client..")
 		.layer("Agent").definedBy("com.agentclientprotocol.sdk.agent..")
-		.whereLayer("Client").mayNotBeAccessedByAnyLayer()
-		.whereLayer("Agent").mayNotBeAccessedByAnyLayer()
-		.whereLayer("Capabilities").mayOnlyBeAccessedByLayers("Client", "Agent")
-		.whereLayer("Protocol").mayOnlyBeAccessedByLayers("Capabilities", "Client", "Agent")
-		.whereLayer("Json").mayOnlyBeAccessedByLayers("Protocol", "Capabilities", "Client", "Agent")
-		.because("clients and agents share the protocol layer but never each other; the JSON SPI and "
-				+ "utilities sit underneath everything");
+		.layer("Forward").definedBy("com.agentclientprotocol.sdk.forward..")
+		.whereLayer("Forward").mayNotBeAccessedByAnyLayer()
+		.whereLayer("Client").mayOnlyBeAccessedByLayers("Forward")
+		.whereLayer("Agent").mayOnlyBeAccessedByLayers("Forward")
+		.whereLayer("Capabilities").mayOnlyBeAccessedByLayers("Client", "Agent", "Forward")
+		.whereLayer("Protocol").mayOnlyBeAccessedByLayers("Capabilities", "Client", "Agent", "Forward")
+		.whereLayer("Json").mayOnlyBeAccessedByLayers("Protocol", "Capabilities", "Client", "Agent", "Forward")
+		.because("clients and agents share the protocol layer but never each other; forwarding, which "
+				+ "joins an agent to a client, sits on top of both; the JSON SPI and utilities sit underneath "
+				+ "everything");
 
 	@ArchTest
 	static final ArchRule noPackageCycles = slices().matching("com.agentclientprotocol.sdk.(*)..")
@@ -173,7 +183,8 @@ class ArchitectureTest {
 		.assignedFrom(topLevelClassesIn("com.agentclientprotocol.sdk.spec", "com.agentclientprotocol.sdk.error",
 				"com.agentclientprotocol.sdk.util", "com.agentclientprotocol.sdk.capabilities",
 				"com.agentclientprotocol.sdk.client", "com.agentclientprotocol.sdk.client.transport",
-				"com.agentclientprotocol.sdk.agent", "com.agentclientprotocol.sdk.agent.transport"))
+				"com.agentclientprotocol.sdk.agent", "com.agentclientprotocol.sdk.agent.transport",
+				"com.agentclientprotocol.sdk.forward"))
 		.should()
 		.beFreeOfCycles();
 

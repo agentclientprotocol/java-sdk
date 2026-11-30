@@ -59,6 +59,9 @@ class DefaultPromptContext implements PromptContext {
 
 	private final String sessionId;
 
+	/** The turn's caller, from the prompt request's {@code _meta}; null when it named none. */
+	private final @Nullable AcpCaller caller;
+
 	private final PromptCancellations.Signal cancellation;
 
 	/** The protocol calls, through the agent. */
@@ -77,6 +80,7 @@ class DefaultPromptContext implements PromptContext {
 	DefaultPromptContext(AcpAsyncAgent agent, String sessionId, @Nullable AcpCaller caller) {
 		this.agent = agent;
 		this.sessionId = sessionId;
+		this.caller = caller;
 		this.client = new DefaultSessionClient(agent, caller);
 		this.cancellation = (agent instanceof DefaultAcpAsyncAgent running) ? running.promptSignal(sessionId)
 				: new PromptCancellations.Signal();
@@ -132,6 +136,11 @@ class DefaultPromptContext implements PromptContext {
 	@Override
 	public String getSessionId() {
 		return sessionId;
+	}
+
+	@Override
+	public @Nullable AcpCaller getCaller() {
+		return caller;
 	}
 
 	@Override

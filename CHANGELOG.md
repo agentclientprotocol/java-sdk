@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   builder, `AcpSyncAgent.requestPermission` and `createElicitation` are no longer also cut off by that
   agent's 5 minute block timeout. `AcpAgentSession.sendRequest` gains an overload with a timeout of its own,
   as `AcpClientSession` has. This limit is Java SDK policy; ACP defines none.
+- **An agent that is the client of another agent forwards its turns: `AcpForwarder`, in acp-core
+  (`com.agentclientprotocol.sdk.forward`).** Build the downstream client with `forwarder.sessionUpdateHandler()` and
+  `forwarder.requestPermissionHandler()` (or the `sync…` variants), and prompt it from the upstream prompt handler with
+  `forwarder.forward(context, downstream, request)`, for a `PromptContext` and `AcpAsyncClient` or a
+  `SyncPromptContext` and `AcpSyncClient`, from a builder agent or an `@AcpAgent` alike. For that call, the downstream
+  session's updates go to the upstream client through the upstream turn, in order, and its permission requests through
+  the upstream context with the upstream session ID and the upstream turn's caller (a caller the downstream agent named
+  is replaced); the answer, with the answerer's caller, goes back down unchanged. The downstream prompt carries the
+  upstream turn's caller unless it names one, and cancelling the upstream turn sends the downstream agent
+  `session/cancel`. Bindings are keyed by downstream session ID, so one forwarder serves concurrent sessions; a second
+  `forward` for a session whose turn is still being forwarded fails with `IllegalStateException`. Between turns,
+  updates are dropped at DEBUG, or handed to the callback of `AcpForwarder.create(Consumer)`, and a permission request
+  is answered `cancelled`, logged at WARN.
+- **`PromptContext.getCaller()` and `SyncPromptContext.getCaller()`**: the turn's caller from the prompt request's
+  `_meta`, or null. Both are new abstract methods, so a hand-written test double of either interface must add one.
 
 ### Changed
 
