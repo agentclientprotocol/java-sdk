@@ -84,8 +84,9 @@ closes the application context, and the process exits 0
   by session ID.
 - **Extension beans.** `AcpInterceptor`, `ArgumentResolver` and `ReturnValueHandler` beans are
   added to the agent in bean order.
-- **Your own beans win.** An `AcpAgentTransport` bean of your own replaces stdio, for example the
-  agent side of `acp-test`'s `InMemoryTransportPair` in a test. An `AcpAgentFactory`, a
+- **Your own beans win.** An `AcpAgentTransport` bean of your own replaces the stdio or in-process
+  transport, for example the agent side of an `InMemoryTransportPair`
+  (`com.agentclientprotocol.sdk.agent.transport`, in acp-core) in a test. An `AcpAgentFactory`, a
   `StreamableHttpAcpAgentTransport`, or a bean named `acpServletRegistration` of your own replaces
   the one the autoconfiguration creates.
 - **Lifecycle.** The agent starts with the context and stops with it, waiting at most 30 seconds
@@ -336,9 +337,9 @@ value the SDK refuses, such as a negative duration, fails the startup.
 | `request-timeout` | `60s` (SDK) | How long a request the agent sends to the client, such as a permission request or a file read, waits for its answer. `AcpAgentSupport.Builder.requestTimeout`. |
 | `cancel-grace-period` | `60s` (SDK) | How long a `@Prompt` method has to return after `session/cancel`. When it passes, the agent answers the prompt `cancelled` itself and interrupts the method's thread. `0` for no limit. `AcpAgentSupport.Builder.cancelGracePeriod`. |
 | `max-prompt-duration` | none (SDK) | How long a prompt turn may run before the agent answers it with error `-32800`. `0` for no limit. `AcpAgentSupport.Builder.maxPromptDuration`. |
-| `shutdown-on-transport-end` | `true` | Close the application context when a single transport (stdio, or an `AcpAgentTransport` bean of your own) ends on its own. An HTTP endpoint never ends because one client leaves. |
+| `shutdown-on-transport-end` | `true` | Close the application context when the stdio transport ends on its own: the client closed the agent's standard input and every answer has been written. Stdio only: the end of the in-process connection, of another `AcpAgentTransport` bean of your own, or of a client's HTTP connection never closes the context. `AcpAgentSettings.shutsDownWhenEnded`. |
 | `handler-executor` | unset | The executor the handler methods run on; see [Handler executor](#handler-executor-and-virtual-threads). `AcpAgentSupport.Builder.handlerExecutor`. |
-| `transport.type` | `stdio` | `stdio`, `http` or `websocket`; see [Transports](#transports). |
+| `transport.type` | `stdio` | `stdio`, `http`, `websocket` or `in-process`, in any case; see [Transports](#transports) and [In process](#in-process-the-agent-and-the-applications-own-client). |
 | `transport.http.path` | `/acp` | The endpoint's path, on the application's server or on the listener. |
 | `transport.http.max-post-body-size` | `16MB` (SDK) | The largest inbound message. A larger POST body is answered 413, and a larger WebSocket text message closes the connection. Transport option `maxPostBodyBytes`. |
 | `transport.http.keep-alive-interval` | `15s` (SDK) | Interval between keep-alive comments on open SSE streams. `0` turns them off. Transport option `keepAliveInterval`. |
@@ -363,7 +364,7 @@ limits onto `StreamableHttpAcpAgentTransportOptions`, which documents each range
 |---|---|---|
 | `request-timeout` | `60s` (SDK) | How long the client waits for the agent to answer a request other than a prompt. `AcpClient.AsyncSpec.requestTimeout`. |
 | `prompt-timeout` | none (SDK) | How long a prompt turn may take. When it passes, `prompt` fails with a `TimeoutException` and the client sends the agent `$/cancel_request`. `0` for no limit. `AcpClient.AsyncSpec.promptTimeout`. |
-| `transport.type` | inferred | `stdio`, `websocket` or `http`, in any case; see [Transports](#client-springacpclienttransport). |
+| `transport.type` | inferred | `stdio`, `websocket` or `http`, in any case; see [Transports](#client-springacpclienttransport). `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `spring.acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent. |
 | `transport.stdio.command` | | The command that starts the agent process. Selects the stdio transport. |
 | `transport.stdio.args` | none | The command's arguments, in order. |
 | `transport.stdio.env.*` | none | Variables added to the agent process's environment. The process inherits the application's whole environment, and these add to it or replace a variable of the same name. |

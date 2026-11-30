@@ -210,7 +210,7 @@ Run time:
 | `quarkus.acp.agent.transport.http.initialize-timeout` | 30s | a WebSocket that has not sent `initialize` by then is closed (1008); a POST `initialize` not answered by then is answered 500 |
 | `quarkus.acp.agent.transport.http.allowed-origins` | none | browser origins accepted besides `localhost`, `127.0.0.1` and `[::1]`; any other `Origin` is answered 403 (HTTP and WebSocket handshake); `*` for any. The bind address is Quarkus's own, `quarkus.http.host` |
 | `quarkus.acp.client.request-timeout` | SDK default | |
-| `quarkus.acp.client.transport.type` | inferred | `stdio`, `websocket` or `http`; unset: the one of `stdio.command`, `websocket.uri` and `http.uri` that is set; with several set, it is required |
+| `quarkus.acp.client.transport.type` | inferred | `stdio`, `websocket` or `http`; unset: the one of `stdio.command`, `websocket.uri` and `http.uri` that is set; with several set, it is required. `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `quarkus.acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent |
 | `quarkus.acp.client.transport.stdio.command`, `.args`, `.env.<NAME>` | | the agent process |
 | `quarkus.acp.client.transport.websocket.uri`, `.connect-timeout` | `10s` | |
 | `quarkus.acp.client.transport.http.uri` | | |
