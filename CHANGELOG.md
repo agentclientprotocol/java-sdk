@@ -149,6 +149,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`PromptContext.getCaller()` and `SyncPromptContext.getCaller()`**: the turn's caller from the prompt request's
   `_meta`, or null. Both are new abstract methods, so a hand-written test double of either interface must add one.
   `getIdentity()` is a new default method returning null.
+- **A new optional module, `acp-turn-queue`: prompts to a busy session wait their turn.** `AcpTurnQueue`
+  (`com.agentclientprotocol.sdk.client.queue`) queues prompt turns per session over an `AcpSyncClient` or
+  `AcpAsyncClient`, for applications where several people share one session. `submit(PromptRequest)` returns a
+  `QueuedTurn` whose `response()` is a `CompletableFuture<PromptResponse>`. A session's turns are sent one at a time,
+  in submission order, each once the agent has answered the one before; sessions do not wait for each other, and the
+  queue starts no thread. Each turn is sent as the request that was submitted, so its `_meta` and `AcpCaller` reach
+  the agent unchanged. At most `maxWaitingTurns` (default 32) wait per session; one more is refused with
+  `TurnQueueFullException` before anything is sent. `QueuedTurn.cancel()` removes a waiting turn without sending
+  anything and stops the running one with `session/cancel`; `cancelAll(sessionId)` and `close()` do the same for a
+  session and for the whole queue. `waitingTurns`, `turns` and a `TurnListener` (turn started, turn finished) are
+  there for chat UIs. The module depends on acp-core only and is not part of the ACP specification; the core's
+  single-turn rule is unchanged. The framework integrations do not create a queue; the module README shows the bean
+  an application declares in Spring Boot, Micronaut and Quarkus.
 
 ### Changed
 

@@ -458,6 +458,7 @@ that authenticates in front. Browser requests whose `Origin` is not a loopback o
 |---------|-------------|
 | `com.agentclientprotocol.sdk.spec` | Protocol types (`AcpSchema.*`), the JSON-RPC sessions and the transport contracts (`AcpClientTransport`, `AcpAgentTransport`) |
 | `com.agentclientprotocol.sdk.client` | Client SDK (`AcpClient`, `AcpAsyncClient`, `AcpSyncClient`) |
+| `com.agentclientprotocol.sdk.client.queue` | The turn queue from acp-turn-queue (`AcpTurnQueue`, `QueuedTurn`, `TurnListener`): prompts to a busy session wait their turn instead of being refused |
 | `com.agentclientprotocol.sdk.client.transport` | Client transports (`StdioAcpClientTransport`, `WebSocketAcpClientTransport`, `StreamableHttpAcpClientTransport`) |
 | `com.agentclientprotocol.sdk.agent` | Agent SDK (`AcpAgent`, `AcpAsyncAgent`, `AcpSyncAgent`, `AcpAgentFactory`) |
 | `com.agentclientprotocol.sdk.agent.transport` | Agent transports (`StdioAcpAgentTransport`; the in-process `InMemoryTransportPair`, which also hands out its client side; `StreamableHttpAcpServlet` from acp-http-servlet; `StreamableHttpAcpAgentTransport` from acp-streamable-http-jetty; `StreamableHttpAcpAgentTransportOptions` from acp-http-core) |
@@ -484,6 +485,7 @@ that authenticates in front. Browser requests whose `Origin` is not a loopback o
 | `acp-streamable-http-jetty` | The SDK's own listener, `StreamableHttpAcpAgentTransport`: embedded Jetty 12.1 running the servlet, for agents served from a plain Java program |
 | [`acp-annotations`](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-annotations) | `@AcpAgent`, `@Prompt`, and other annotations |
 | [`acp-agent-support`](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-agent-support) | Annotation-based agent runtime |
+| `acp-turn-queue` | Queues prompt turns per session over one client, so several people can prompt one session, each turn with its own caller; not part of the ACP specification ([README](acp-turn-queue/README.md)) |
 | [`acp-test`](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-test) | In-memory transport and mock utilities for testing |
 | `acp-spring-boot-starter` | Spring Boot 4.1 starter: serves an `@AcpAgent` bean over stdio, Streamable HTTP or WebSocket, and builds a client from `spring.acp.client.*`; the autoconfiguration is `acp-spring-boot-autoconfigure` ([README](acp-spring-boot-autoconfigure/README.md)) |
 | `acp-micronaut` | Micronaut 4 integration: serves an `@AcpAgent` bean over stdio, or Streamable HTTP and WebSocket on Micronaut's own HTTP server, and builds a client from `acp.client.*` ([README](acp-micronaut/README.md)) |

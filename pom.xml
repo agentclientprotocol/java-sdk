@@ -19,6 +19,7 @@
         <module>acp-json-jackson2</module>
         <module>acp-json-jackson3</module>
         <module>acp-agent-support</module>
+        <module>acp-turn-queue</module>
         <module>acp-http-core</module>
         <module>acp-test</module>
         <module>acp-http-servlet</module>
@@ -200,6 +201,11 @@
             <dependency>
                 <groupId>com.agentclientprotocol</groupId>
                 <artifactId>acp-test</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.agentclientprotocol</groupId>
+                <artifactId>acp-turn-queue</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
