@@ -47,19 +47,15 @@ final class InboundMessages {
 	 * {@code _auth/status_update}, whose params carry the account's email address). An
 	 * extension notification ({@code _}-prefixed) is logged at DEBUG, since ACP asks
 	 * implementations to ignore notifications they do not recognize and a peer may send many;
-	 * a protocol notification without a handler is logged at WARN, as it usually means a
-	 * handler was not registered.
+	 * a protocol notification without a handler is logged at WARN the first time its method
+	 * arrives on the session, as it usually means a handler was not registered, and at DEBUG
+	 * after that ({@link UnhandledNotifications}).
 	 */
 	static <H> Mono<Void> deliver(Logger logger, AcpSchema.JSONRPCNotification notification,
-			Map<String, H> handlers, BiFunction<H, Object, Mono<Void>> handle) {
+			Map<String, H> handlers, BiFunction<H, Object, Mono<Void>> handle, UnhandledNotifications unhandled) {
 		H handler = handlers.get(notification.method());
 		if (handler == null) {
-			if (ExtensionMethods.isExtension(notification.method())) {
-				logger.debug("No handler registered for extension notification method: {}", notification.method());
-			}
-			else {
-				logger.warn("No handler registered for notification method: {}", notification.method());
-			}
+			unhandled.log(logger, notification.method());
 			return Mono.empty();
 		}
 		// A notification has no answer to carry a failure: it is logged (method and error

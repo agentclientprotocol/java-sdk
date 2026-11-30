@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: `AcpAgentSettings` has a new component, `userResponseTimeout`, after `requestTimeout`.** Code
   that calls the record's constructor directly adds the argument (`null` keeps the SDK default); code that
   uses `AcpAgentSettings.builder()` is unaffected.
+- **A notification without a handler is logged at WARN once per method, then at DEBUG.** Before, each one was
+  logged at WARN; the Claude agent adapter sends the unstable `auth/status_update` several times per session,
+  flooding client logs. The first notification of a method on a connection is still a WARN, as it usually
+  means a handler was not registered; repeats on that connection are DEBUG. Each connection remembers at most
+  64 methods: the one past that is logged at WARN once more, saying so, and any later one at DEBUG only.
+  Extension (`_`-prefixed) notifications stay at DEBUG.
 
 ### Fixed
 

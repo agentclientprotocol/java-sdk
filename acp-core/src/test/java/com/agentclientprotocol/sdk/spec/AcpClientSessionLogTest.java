@@ -203,6 +203,34 @@ class AcpClientSessionLogTest {
 	}
 
 	/**
+	 * A protocol notification without a handler is logged at WARN the first time only: the
+	 * Claude agent adapter sends the unstable {@code auth/status_update} several times per
+	 * session, and each repeat is logged at DEBUG. Another session warns again.
+	 */
+	@Test
+	void anUnhandledNotificationIsWarnedOncePerMethodAndSession() {
+		for (int connection = 0; connection < 2; connection++) {
+			MockAcpClientTransport transport = new MockAcpClientTransport();
+			AcpClientSession session = new AcpClientSession(TIMEOUT, transport, Map.of(), Map.of(),
+					Function.identity());
+			for (int i = 0; i < 3; i++) {
+				transport.simulateIncomingMessage(new AcpSchema.JSONRPCNotification(AcpSchema.JSONRPC_VERSION,
+						"auth/status_update", Map.of("state", "authenticated", "email", EMAIL)));
+			}
+			session.closeGracefully().block(TIMEOUT);
+		}
+
+		List<Level> levels = listAppender.list.stream()
+			.filter(event -> event.getFormattedMessage().contains("No handler registered"))
+			.filter(event -> event.getFormattedMessage().contains("auth/status_update"))
+			.map(ILoggingEvent::getLevel)
+			.toList();
+		assertThat(levels).containsExactly(Level.WARN, Level.DEBUG, Level.DEBUG, Level.WARN, Level.DEBUG,
+				Level.DEBUG);
+		assertNoPersonalDataAboveDebug(listAppender.list);
+	}
+
+	/**
 	 * An error response fails the caller's request, which is the report: the session logs
 	 * it at DEBUG only, and never its data, which is the peer's payload.
 	 */

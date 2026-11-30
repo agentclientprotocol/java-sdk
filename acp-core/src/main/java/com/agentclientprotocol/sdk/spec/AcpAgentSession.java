@@ -67,6 +67,9 @@ public class AcpAgentSession implements AcpSession {
 	/** Requests from the client still being handled, which a $/cancel_request can cancel */
 	private final InboundRequests inbound = new InboundRequests();
 
+	/** The notification methods without a handler already logged at WARN on this session. */
+	private final UnhandledNotifications unhandledNotifications = new UnhandledNotifications();
+
 	/** Single-turn enforcement: the active prompt of each logical ACP sessionId. */
 	private final ActivePrompts activePrompts = new ActivePrompts();
 
@@ -291,7 +294,8 @@ public class AcpAgentSession implements AcpSession {
 			cancelHandler = InboundMessages.deliver(logger,
 					new AcpSchema.JSONRPCNotification(AcpSchema.JSONRPC_VERSION, AcpSchema.METHOD_SESSION_CANCEL,
 							Map.of("sessionId", sessionId)),
-					this.notificationHandlers, NotificationHandler::handle);
+					this.notificationHandlers, NotificationHandler::handle,
+					this.unhandledNotifications);
 		}
 		return turn == null ? cancelHandler : cancelHandler.then(turn.ended());
 	}
@@ -392,7 +396,8 @@ public class AcpAgentSession implements AcpSession {
 				activePrompts.cancel(extractSessionId(notification.params()));
 			}
 
-			return InboundMessages.deliver(logger, notification, this.notificationHandlers, NotificationHandler::handle);
+			return InboundMessages.deliver(logger, notification, this.notificationHandlers, NotificationHandler::handle,
+					this.unhandledNotifications);
 		});
 	}
 

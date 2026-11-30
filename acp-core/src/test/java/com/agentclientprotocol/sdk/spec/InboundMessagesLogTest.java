@@ -34,7 +34,7 @@ class InboundMessagesLogTest {
 			InboundMessages
 				.deliver(LoggerFactory.getLogger(AcpClientSession.class),
 						new AcpSchema.JSONRPCNotification("session/update", Map.of()), Map.of("session/update", "h"),
-						handle)
+						handle, new UnhandledNotifications())
 				.block();
 
 			assertThat(logs.events()).anySatisfy(event -> assertThat(event.getFormattedMessage())

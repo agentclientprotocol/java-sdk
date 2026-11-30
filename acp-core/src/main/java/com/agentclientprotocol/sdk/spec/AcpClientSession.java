@@ -69,6 +69,9 @@ public class AcpClientSession implements AcpSession {
 	/** Requests from the agent still being handled, which a $/cancel_request can cancel */
 	private final InboundRequests inbound = new InboundRequests();
 
+	/** The notification methods without a handler already logged at WARN on this session. */
+	private final UnhandledNotifications unhandledNotifications = new UnhandledNotifications();
+
 	/** Map of request handlers keyed by method name */
 	private final ConcurrentHashMap<String, RequestHandler<?>> requestHandlers = new ConcurrentHashMap<>();
 
@@ -370,7 +373,8 @@ public class AcpClientSession implements AcpSession {
 	 */
 	private Mono<Void> handleIncomingNotification(AcpSchema.JSONRPCNotification notification) {
 		return Mono.defer(() -> {
-			return InboundMessages.deliver(logger, notification, this.notificationHandlers, NotificationHandler::handle);
+			return InboundMessages.deliver(logger, notification, this.notificationHandlers, NotificationHandler::handle,
+					this.unhandledNotifications);
 		});
 	}
 
