@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
+import java.security.Principal;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -105,13 +106,34 @@ public final class RemoteAcpConnection {
 	 */
 	public RemoteAcpConnection(String id, AcpJsonMapper jsonMapper, Consumer<JSONRPCMessage> outboundConsumer,
 			Consumer<Throwable> exceptionHandler) {
+		this(id, jsonMapper, outboundConsumer, exceptionHandler, null);
+	}
+
+	/**
+	 * Creates a connection bound to the user the host authenticated for the request that opened
+	 * it. The connection's transport returns {@code principal} from
+	 * {@link AcpAgentTransport#principal()}, so the agent, and an annotated agent's handler methods,
+	 * see it. The listener is the one to refuse a later request whose principal differs; this class
+	 * only carries it.
+	 * @param id the connection's id, unique among the listener's connections
+	 * @param jsonMapper the mapper the agent's transport converts params and results with
+	 * @param outboundConsumer receives every message the agent sends to the client, responses
+	 * included
+	 * @param exceptionHandler receives the connection's transport errors
+	 * @param principal the authenticated user of the request that opened the connection, or null
+	 * for an unauthenticated one
+	 * @throws IllegalArgumentException if {@code id} is empty or another argument but
+	 * {@code principal} is null
+	 */
+	public RemoteAcpConnection(String id, AcpJsonMapper jsonMapper, Consumer<JSONRPCMessage> outboundConsumer,
+			Consumer<Throwable> exceptionHandler, @Nullable Principal principal) {
 		Assert.hasText(id, "The id can not be empty");
 		Assert.notNull(jsonMapper, "The jsonMapper can not be null");
 		Assert.notNull(outboundConsumer, "The outboundConsumer can not be null");
 		Assert.notNull(exceptionHandler, "The exceptionHandler can not be null");
 		this.id = id;
 		this.jsonMapper = jsonMapper;
-		this.transport = new ConnectionTransport(outboundConsumer, exceptionHandler);
+		this.transport = new ConnectionTransport(outboundConsumer, exceptionHandler, principal);
 	}
 
 	/**
@@ -120,6 +142,14 @@ public final class RemoteAcpConnection {
 	 */
 	public String id() {
 		return id;
+	}
+
+	/**
+	 * Returns the user the connection is bound to, as given to the constructor.
+	 * @return the principal, or null for an unauthenticated connection
+	 */
+	public @Nullable Principal principal() {
+		return transport.principal();
 	}
 
 	/**
@@ -279,9 +309,18 @@ public final class RemoteAcpConnection {
 
 		private volatile Consumer<Throwable> exceptionHandler;
 
-		ConnectionTransport(Consumer<JSONRPCMessage> outboundConsumer, Consumer<Throwable> exceptionHandler) {
+		private final @Nullable Principal principal;
+
+		ConnectionTransport(Consumer<JSONRPCMessage> outboundConsumer, Consumer<Throwable> exceptionHandler,
+				@Nullable Principal principal) {
 			this.outboundConsumer = outboundConsumer;
 			this.exceptionHandler = exceptionHandler;
+			this.principal = principal;
+		}
+
+		@Override
+		public @Nullable Principal principal() {
+			return principal;
 		}
 
 		@Override

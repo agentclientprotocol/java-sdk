@@ -210,7 +210,8 @@ class WebSocketConnectionTimeoutTest {
 			.initializeTimeout(initializeTimeout)
 			.webSocketIdleTimeout(idleTimeout)
 			.build();
-		WebSocketConnection opened = new WebSocketConnection("ws-1", AcpJsonMapper.createDefault(), options, socket,
+		WebSocketConnection opened = new WebSocketConnection(new ConnectionBinding("ws-1", null), AcpJsonMapper.createDefault(),
+				options, socket,
 				new WebSocketConnection.Owner(closed -> {
 				}, error -> {
 				}), new WebSocketConnection.Timing(timer, clock));

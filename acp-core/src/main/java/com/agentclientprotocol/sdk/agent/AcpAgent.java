@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.ExtensionMethods;
 import com.agentclientprotocol.sdk.spec.PromptTimeouts;
@@ -1354,7 +1355,8 @@ public interface AcpAgent {
 		public AsyncAgentBuilder promptHandler(PromptHandler handler) {
 			Assert.notNull(handler, "Handler must not be null");
 			return request(AcpSchema.METHOD_SESSION_PROMPT, new TypeRef<AcpSchema.PromptRequest>() {
-			}, (request, agent) -> handler.handle(request, new DefaultPromptContext(agent, request.sessionId())));
+			}, (request, agent) -> handler.handle(request, new DefaultPromptContext(agent, request.sessionId(),
+					AcpCaller.fromMeta(request.meta()).orElse(null))));
 		}
 
 		/**

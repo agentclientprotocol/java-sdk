@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent.support.invocation;
 
+import java.security.Principal;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -13,11 +14,14 @@ import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.agent.PromptContext;
 import com.agentclientprotocol.sdk.agent.SyncPromptContext;
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
+import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
 
 /**
  * What one call of an annotated agent's handler method is about: the ACP method, the request, the
- * session id, the prompt turn's context, and the connection's capabilities and agent. The
+ * session id, the request's caller, the prompt turn's context, and the connection's capabilities,
+ * agent and authenticated principal. The
  * annotation runtime creates one for each call and passes it to every
  * {@link com.agentclientprotocol.sdk.agent.support.interceptor.AcpInterceptor interceptor},
  * {@link com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver argument resolver} and
@@ -32,7 +36,10 @@ import org.jspecify.annotations.Nullable;
  * present in {@code session/prompt} only. In a context the runtime creates, {@link #getAgent()} is
  * always present and {@link #getCapabilities()} is present once the client has sent
  * {@code initialize}; under {@code AcpAgentSupport.Builder.buildFactory()} they are those of the
- * connection the request arrived on.
+ * connection the request arrived on. {@link #getCaller()} is present when the request names one in
+ * its {@code _meta}, and {@link #getPrincipal()} when the connection's transport has an
+ * authenticated user (over HTTP, when the host's security authenticated the request that opened
+ * the connection).
  *
  * <p>A context belongs to one call and is used on that call's handler thread; it is not
  * thread-safe. Its {@link Builder} lets a test of a custom resolver, handler or interceptor create
@@ -56,6 +63,8 @@ public final class AcpInvocationContext {
 
 	private final @Nullable AcpSyncAgent agent;
 
+	private final @Nullable Principal principal;
+
 	private final Map<String, Object> attributes = new HashMap<>();
 
 	private AcpInvocationContext(Builder builder) {
@@ -66,6 +75,7 @@ public final class AcpInvocationContext {
 		this.syncPromptContext = builder.syncPromptContext;
 		this.capabilities = builder.capabilities;
 		this.agent = builder.agent;
+		this.principal = builder.principal;
 	}
 
 	/**
@@ -159,6 +169,57 @@ public final class AcpInvocationContext {
 	}
 
 	/**
+	 * Returns who sent this request, as the client declares it: the {@link AcpCaller} in the
+	 * request's {@code _meta}, read leniently as {@link AcpCaller#fromMeta(Map)} reads it. It is read
+	 * from an ACP request or notification record's {@code _meta}, and from an extension method's
+	 * params when they are read as a {@code Map} (its {@code "_meta"} entry); params read as another
+	 * type have none here. It is the client's claim, trusted as much as the client; see
+	 * {@link #getPrincipal()} for the user the host authenticated.
+	 * @return the caller, or empty when the request names none or a malformed one
+	 */
+	public Optional<AcpCaller> getCaller() {
+		return AcpCaller.fromMeta(metaOf(request));
+	}
+
+	/**
+	 * Returns the user the host authenticated for this call's connection
+	 * ({@code AcpAgentTransport.principal()}): over HTTP, the principal of the request that opened the
+	 * connection, which every later request on it shares. It is a separate value from
+	 * {@link #getCaller()}, and the SDK does not reconcile the two.
+	 * @return the principal, or empty over stdio, in process, and for an unauthenticated
+	 * connection
+	 */
+	public Optional<Principal> getPrincipal() {
+		return Optional.ofNullable(principal);
+	}
+
+	/**
+	 * The {@code _meta} of a request: the {@code meta} component of an ACP schema record, or the
+	 * {@code "_meta"} entry of params read as a map.
+	 */
+	@SuppressWarnings("unchecked")
+	private static @Nullable Map<String, ?> metaOf(Object request) {
+		if (request instanceof Map<?, ?> params) {
+			return (params.get("_meta") instanceof Map<?, ?> meta) ? (Map<String, ?>) meta : null;
+		}
+		Class<?> type = request.getClass();
+		if (!type.isRecord() || type.getEnclosingClass() != AcpSchema.class) {
+			return null;
+		}
+		for (var component : type.getRecordComponents()) {
+			if (component.getName().equals("meta") && Map.class.isAssignableFrom(component.getType())) {
+				try {
+					return (Map<String, ?>) component.getAccessor().invoke(request);
+				}
+				catch (ReflectiveOperationException e) {
+					return null;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Stores {@code value} under {@code name} for the rest of this call, replacing what was stored
 	 * there. Attributes live as long as the context, one call; no other call sees them.
 	 * @param name the attribute name
@@ -212,6 +273,8 @@ public final class AcpInvocationContext {
 		private @Nullable NegotiatedCapabilities capabilities;
 
 		private @Nullable AcpSyncAgent agent;
+
+		private @Nullable Principal principal;
 
 		/**
 		 * Sets the ACP method; required.
@@ -280,6 +343,16 @@ public final class AcpInvocationContext {
 		 */
 		public Builder agent(@Nullable AcpSyncAgent agent) {
 			this.agent = agent;
+			return this;
+		}
+
+		/**
+		 * Sets the user the host authenticated for the connection.
+		 * @param principal the principal, or null for none
+		 * @return this builder
+		 */
+		public Builder principal(@Nullable Principal principal) {
+			this.principal = principal;
 			return this;
 		}
 

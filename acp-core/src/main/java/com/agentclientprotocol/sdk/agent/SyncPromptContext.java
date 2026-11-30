@@ -19,8 +19,10 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>It offers the same calls as {@link PromptContext}, at the same two levels (the convenience
  * calls here, the protocol calls on {@link #client()}), and blocks on that context's {@code Mono}s
- * ({@link #async()} returns it). It adds {@link #tryReadFile(String)}, and
- * {@link #askChoice(String, String...)} returns an {@link Optional}. Blocking is safe here because
+ * ({@link #async()} returns it), so the permission and elicitation requests of a turn whose
+ * request named a caller carry that caller, as {@link PromptContext} describes. It adds
+ * {@link #tryReadFile(String)}, and {@link #askChoice(String, String...)} returns an
+ * {@link Optional}. Blocking is safe here because
  * synchronous handlers run on the builder's handler executor
  * ({@link AcpAgent.SyncAgentBuilder#handlerExecutor}), not on the transport's thread.
  *

@@ -50,6 +50,17 @@ import reactor.core.publisher.Mono;
  * updates are dropped (see {@link #sendSessionUpdate}); its other calls are not checked against the
  * turn. Its methods may be called from several threads at once.
  *
+ * <p><b>The turn's caller.</b> When the prompt request names its caller in {@code _meta} (an
+ * {@link com.agentclientprotocol.sdk.spec.AcpCaller}, read with
+ * {@code AcpCaller.fromMeta(request.meta())}), the requests of the turn that wait for a person
+ * carry that caller on to the client: every permission request ({@link #askPermission(String)},
+ * {@link #askChoice(String, String...)} and {@code client().requestPermission}) and every
+ * elicitation ({@code client().createElicitation}) gets it in its {@code _meta}, unless the request
+ * already has an entry under {@link com.agentclientprotocol.sdk.spec.AcpCaller#META_KEY}. The other
+ * requests (files, terminals, extension methods) are sent as given. The person who answers may be
+ * someone else: read the answerer from the response's own {@code _meta}
+ * ({@code AcpCaller.fromMeta(response.meta())}), which the SDK never fills in.
+ *
  * <p>Implementations: the SDK supplies the context handlers receive; implement this interface only
  * for test doubles.
  *

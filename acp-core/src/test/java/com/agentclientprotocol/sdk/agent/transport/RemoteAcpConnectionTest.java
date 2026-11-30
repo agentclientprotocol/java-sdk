@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
+import java.security.Principal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -74,6 +75,37 @@ class RemoteAcpConnectionTest {
 			.isInstanceOf(IllegalArgumentException.class)
 			.hasMessageContaining("outboundConsumer");
 		assertThat(new RemoteAcpConnection("c1", jsonMapper, outbound::add).id()).isEqualTo("c1");
+	}
+
+	@Test
+	void theAgentsTransportCarriesThePrincipalTheConnectionIsBoundTo() {
+		Principal alice = () -> "alice";
+		AtomicReference<Principal> seen = new AtomicReference<>();
+		AcpAgentFactory recording = AcpAgentFactory.async(transport -> {
+			seen.set(transport.principal());
+			return AcpAgent.async(transport)
+				.initializeHandler(request -> Mono.just(AcpSchema.InitializeResponse.ok()))
+				.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
+				.build();
+		});
+		RemoteAcpConnection connection = new RemoteAcpConnection("c1", jsonMapper, outbound::add, error -> {
+		}, alice);
+
+		connection.start(recording).block(TIMEOUT);
+
+		assertThat(connection.principal()).isSameAs(alice);
+		assertThat(seen.get()).isSameAs(alice);
+		connection.closeGracefully().block(TIMEOUT);
+	}
+
+	@Test
+	void aConnectionWithoutAPrincipalAndTheLocalTransportsHaveNone() {
+		assertThat(new RemoteAcpConnection("c1", jsonMapper, outbound::add).principal()).isNull();
+		InMemoryTransportPair pair = InMemoryTransportPair.create(jsonMapper);
+		assertThat(pair.agentTransport().principal()).isNull();
+		pair.closeGracefully().block(TIMEOUT);
+		assertThat(new StdioAcpAgentTransport(jsonMapper, new java.io.ByteArrayInputStream(new byte[0]),
+				new java.io.ByteArrayOutputStream()).principal()).isNull();
 	}
 
 	@Test

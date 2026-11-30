@@ -4,9 +4,11 @@
 
 package com.agentclientprotocol.sdk.spec;
 
+import java.security.Principal;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 /**
@@ -55,6 +57,21 @@ public interface AcpAgentTransport extends AcpTransport {
 	 * @param handler receives the transport's errors
 	 */
 	default void setExceptionHandler(Consumer<Throwable> handler) {
+	}
+
+	/**
+	 * Returns the user the host authenticated for this connection: for a connection of a network
+	 * listener, the principal of the HTTP request that opened it (the {@code initialize} POST, or the
+	 * WebSocket handshake). The listener refuses a later request on the connection whose principal
+	 * differs, so the value holds for the connection's life. The connection's client and agent trust
+	 * it as they trust the host's security; it is not the per-request
+	 * {@link AcpCaller}, which the client declares and which the SDK does not reconcile with it.
+	 * The interface's default returns null, as stdio and the in-process transport do: they have no
+	 * authenticated user, and in process the application supplies the caller instead.
+	 * @return the authenticated principal, or null when the connection has none
+	 */
+	default @Nullable Principal principal() {
+		return null;
 	}
 
 	/**

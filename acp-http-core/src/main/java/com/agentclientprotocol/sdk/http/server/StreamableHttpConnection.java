@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.http.server;
 
 import java.io.IOException;
+import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -83,8 +84,14 @@ final class StreamableHttpConnection {
 	record Owner(Consumer<StreamableHttpConnection> deregister, Consumer<Throwable> exceptionHandler) {
 	}
 
-	StreamableHttpConnection(String id, AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
+	/**
+	 * Creates a connection bound to the principal of the request that opens it.
+	 * @param binding the connection's id, and the authenticated user of its {@code initialize}
+	 * request, which the agent's transport returns
+	 */
+	StreamableHttpConnection(ConnectionBinding binding, AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
 			StreamableHttpRouting routing, StreamableHttpAcpAgentTransportOptions options, Owner owner) {
+		String id = binding.id();
 		this.id = id;
 		this.jsonMapper = jsonMapper;
 		this.agentFactory = agentFactory;
@@ -92,11 +99,17 @@ final class StreamableHttpConnection {
 		this.deregister = owner.deregister();
 		this.connectionStream = new SseOutboundStream(options.mailboxCapacity(), options.maxPendingSseEvents());
 		this.sessions = new StreamableHttpSessions(id, options);
-		this.connection = new RemoteAcpConnection(id, jsonMapper, this::routeAgentMessage, owner.exceptionHandler());
+		this.connection = new RemoteAcpConnection(id, jsonMapper, this::routeAgentMessage, owner.exceptionHandler(),
+				binding.principal());
 	}
 
 	String id() {
 		return id;
+	}
+
+	/** The user the connection is bound to: the principal of its {@code initialize} request. */
+	@Nullable Principal principal() {
+		return connection.principal();
 	}
 
 	Mono<Void> start() {

@@ -36,6 +36,7 @@ import com.agentclientprotocol.sdk.agent.support.interceptor.AcpInterceptor;
 import com.agentclientprotocol.sdk.agent.support.interceptor.InterceptorChain;
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
+import com.agentclientprotocol.sdk.agent.support.resolver.AcpCallerResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.AgentResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolverComposite;
@@ -55,6 +56,7 @@ import com.agentclientprotocol.sdk.agent.support.resolver.LoadSessionRequestReso
 import com.agentclientprotocol.sdk.agent.support.resolver.LogoutRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.NewSessionRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.PromptContextResolver;
+import com.agentclientprotocol.sdk.agent.support.resolver.PrincipalResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.PromptRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ResumeSessionRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.SessionIdResolver;
@@ -166,6 +168,16 @@ import org.slf4j.LoggerFactory;
  * {@code AcpAsyncAgent} or {@code NegotiatedCapabilities} parameter, filled for each call from the
  * connection the request arrived on.
  *
+ * <h2>Who is calling</h2>
+ * <p>Two parameters say who a call is for, and the SDK does not merge them. A
+ * {@code java.security.Principal} parameter receives the user the host authenticated for the
+ * connection (over HTTP, the principal of the request that opened it; null over stdio and in
+ * process). An {@link com.agentclientprotocol.sdk.spec.AcpCaller AcpCaller} parameter receives the
+ * person the client declares in the request's {@code _meta}, per request (null when it names none),
+ * trusted as much as the client is; in process, the application is the client, and this is how it
+ * tells the agent which of its users acts. During a prompt turn, the permission and elicitation
+ * requests sent through the prompt context carry the turn's caller to the client.
+ *
  * <h2>Extension points</h2>
  * <p>Each call of a handler method runs these steps on the handler's thread: the
  * {@link AcpInterceptor}s' {@code preInvoke}, an {@link ArgumentResolver} for each parameter, the
@@ -198,7 +210,11 @@ public class AcpAgentSupport implements AutoCloseable {
 
 	private final AcpSyncAgent agent;
 
+	/** The agent's transport, whose principal each call sees. */
+	private final AcpAgentTransport transport;
+
 	private AcpAgentSupport(Definition definition, AcpAgentTransport transport) {
+		this.transport = transport;
 		this.handlers = definition.handlers();
 		this.advertisement = definition.advertisement();
 		this.argumentResolvers = definition.argumentResolvers();
@@ -496,6 +512,7 @@ public class AcpAgentSupport implements AutoCloseable {
 				.promptContext(syncContext != null ? syncContext.async() : null)
 				.capabilities(agent.getClientCapabilities())
 				.agent(agent)
+				.principal(transport.principal())
 				.build();
 
 		InterceptorChain chain = new InterceptorChain(interceptors);
@@ -993,7 +1010,7 @@ public class AcpAgentSupport implements AutoCloseable {
 		 * handles, or null when it has neither annotation.
 		 * @throws IllegalArgumentException if the name does not start with {@code _}, or the
 		 * method takes more than one parameter for the params (its other parameters may only
-		 * take its connection's capabilities or agent)
+		 * take its connection's capabilities, agent, caller or principal)
 		 */
 		private static @Nullable String extensionMethod(Method method) {
 			ExtRequest request = method.getAnnotation(ExtRequest.class);
@@ -1010,7 +1027,7 @@ public class AcpAgentSupport implements AutoCloseable {
 			if (paramsParameters > 1) {
 				throw new IllegalArgumentException("Extension handler " + method.getName()
 						+ " must take at most one parameter, which receives the params of " + name
-						+ ", besides NegotiatedCapabilities, AcpSyncAgent or AcpAsyncAgent");
+						+ ", besides NegotiatedCapabilities, AcpSyncAgent, AcpAsyncAgent, AcpCaller or Principal");
 			}
 			return name;
 		}
@@ -1059,7 +1076,9 @@ public class AcpAgentSupport implements AutoCloseable {
 					new PromptContextResolver(),
 					new AgentResolver(),
 					new SessionIdResolver(),
-					new CapabilitiesResolver());
+					new CapabilitiesResolver(),
+					new AcpCallerResolver(),
+					new PrincipalResolver());
 		}
 
 		private static List<ReturnValueHandler> defaultReturnValueHandlers() {

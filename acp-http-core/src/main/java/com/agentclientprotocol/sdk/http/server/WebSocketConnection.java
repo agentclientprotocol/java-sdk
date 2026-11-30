@@ -115,8 +115,14 @@ final class WebSocketConnection implements AcpWsHandler {
 
 	}
 
-	WebSocketConnection(String id, AcpJsonMapper jsonMapper, StreamableHttpAcpAgentTransportOptions options,
-			AcpWsOutbound outbound, Owner owner, Timing timing) {
+	/**
+	 * Creates a connection bound to the principal of its handshake, which the agent's transport
+	 * returns; every frame on the socket is that user's.
+	 * @param binding the connection's id and the handshake's authenticated user
+	 */
+	WebSocketConnection(ConnectionBinding binding, AcpJsonMapper jsonMapper,
+			StreamableHttpAcpAgentTransportOptions options, AcpWsOutbound outbound, Owner owner, Timing timing) {
+		String id = binding.id();
 		this.id = id;
 		this.jsonMapper = jsonMapper;
 		this.options = options;
@@ -125,7 +131,8 @@ final class WebSocketConnection implements AcpWsHandler {
 		this.timer = timing.timer();
 		this.clock = timing.clock();
 		this.lastActivity = clock.getAsLong();
-		this.remoteConnection = new RemoteAcpConnection(id, jsonMapper, this::sendToClient, owner.exceptionHandler());
+		this.remoteConnection = new RemoteAcpConnection(id, jsonMapper, this::sendToClient, owner.exceptionHandler(),
+				binding.principal());
 	}
 
 	String id() {

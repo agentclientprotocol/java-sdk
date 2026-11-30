@@ -68,7 +68,10 @@ public interface SessionClient {
 	/**
 	 * Asks the client to let the user approve a tool call ({@code session/request_permission}). The
 	 * request describes the tool call and the options to choose from; every client handles this
-	 * request, so no capability is checked.
+	 * request, so no capability is checked. During a prompt turn whose request named a caller
+	 * ({@link com.agentclientprotocol.sdk.spec.AcpCaller}), the request is sent with that caller added
+	 * to its {@code _meta}, unless it names one already; the response's {@code _meta} names whoever
+	 * answered, as the client put it there.
 	 * @param request the session, the tool call and the permission options
 	 * @return a {@code Mono} emitting the user's choice: the selected option, or a cancelled
 	 * outcome when the client cancelled the prompt turn
@@ -125,7 +128,9 @@ public interface SessionClient {
 	/**
 	 * Asks the client to collect structured input from the user ({@code elicitation/create}),
 	 * either with a form built from a schema or by sending the user to a URL. The client must have
-	 * advertised the request's mode in its elicitation capabilities.
+	 * advertised the request's mode in its elicitation capabilities. Like
+	 * {@link #requestPermission}, it carries the prompt turn's caller in its {@code _meta} unless it
+	 * names one already.
 	 * @param request the elicitation, made with {@link AcpSchema.CreateElicitationRequest#form} or
 	 * {@link AcpSchema.CreateElicitationRequest#url}
 	 * @return a {@code Mono} emitting the user's answer: accept (with the form content), decline or

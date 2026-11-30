@@ -5,12 +5,14 @@
 package com.agentclientprotocol.sdk.agent.support.resolver;
 
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
+import java.security.Principal;
 import java.util.List;
 
 import com.agentclientprotocol.sdk.agent.AcpAsyncAgent;
 import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.annotation.ExtNotification;
 import com.agentclientprotocol.sdk.annotation.ExtRequest;
 
@@ -30,8 +32,8 @@ import com.agentclientprotocol.sdk.annotation.ExtRequest;
  * method with more than one such parameter, or with a {@code @SessionId}, {@code @ConfigId} or
  * {@code @ConfigValue} parameter, with an {@code IllegalArgumentException}. Params that cannot be
  * read as the declared type are answered with invalid params ({@code -32602}) before the method is
- * called. The connection-type parameters go to {@link CapabilitiesResolver} and
- * {@link AgentResolver}.
+ * called. The connection-type parameters go to {@link CapabilitiesResolver}, {@link AgentResolver},
+ * {@link AcpCallerResolver} and {@link PrincipalResolver}.
  *
  * <p>It works as {@link PromptContextResolver} does otherwise, except that {@link #resolveArgument}
  * never throws: it passes the call's request, which for an extension method is its params.
@@ -42,16 +44,17 @@ public class ExtensionParamsResolver implements ArgumentResolver {
 
 	/** The types an extension handler's parameters may have besides its params. */
 	private static final List<Class<?>> CONNECTION_TYPES = List.of(NegotiatedCapabilities.class,
-			AcpSyncAgent.class, AcpAsyncAgent.class);
+			AcpSyncAgent.class, AcpAsyncAgent.class, AcpCaller.class, Principal.class);
 
 	/**
-	 * Returns whether a parameter of this type receives the call's connection rather than an
-	 * extension method's params: true for {@link NegotiatedCapabilities}, {@link AcpSyncAgent} and
-	 * {@link AcpAsyncAgent}, the types {@link CapabilitiesResolver} and {@link AgentResolver}
-	 * supply. The runtime uses it to find an extension method's params parameter; applications do
-	 * not need it.
+	 * Returns whether a parameter of this type receives the call's connection or caller rather than
+	 * an extension method's params: true for {@link NegotiatedCapabilities}, {@link AcpSyncAgent},
+	 * {@link AcpAsyncAgent}, {@link AcpCaller} and {@link Principal}, the types
+	 * {@link CapabilitiesResolver}, {@link AgentResolver}, {@link AcpCallerResolver} and
+	 * {@link PrincipalResolver} supply. The runtime uses it to find an extension method's params
+	 * parameter; applications do not need it.
 	 * @param type the parameter type
-	 * @return true for exactly those three types, false for any other type, a subtype included
+	 * @return true for exactly those five types, false for any other type, a subtype included
 	 */
 	public static boolean isConnectionType(Class<?> type) {
 		return CONNECTION_TYPES.contains(type);

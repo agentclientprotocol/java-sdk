@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpError;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.AcpSchema.AgentMessageChunk;
@@ -70,11 +71,13 @@ class DefaultPromptContext implements PromptContext {
 	 * Creates a new prompt context wrapping the given agent.
 	 * @param agent The agent to delegate to
 	 * @param sessionId The session ID for this prompt invocation
+	 * @param caller the turn's caller, from the prompt request's {@code _meta}, which the
+	 * permission and elicitation requests of the turn carry; null for none
 	 */
-	DefaultPromptContext(AcpAsyncAgent agent, String sessionId) {
+	DefaultPromptContext(AcpAsyncAgent agent, String sessionId, @Nullable AcpCaller caller) {
 		this.agent = agent;
 		this.sessionId = sessionId;
-		this.client = new DefaultSessionClient(agent);
+		this.client = new DefaultSessionClient(agent, caller);
 		this.cancellation = (agent instanceof DefaultAcpAsyncAgent running) ? running.promptSignal(sessionId)
 				: new PromptCancellations.Signal();
 		this.answered = (agent instanceof DefaultAcpAsyncAgent running) ? running.promptAnswered(sessionId)

@@ -4,19 +4,38 @@
 
 package com.agentclientprotocol.sdk.agent;
 
+import java.util.Map;
+
 import com.agentclientprotocol.sdk.json.TypeRef;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 /**
- * The {@link SessionClient} of a {@link DefaultPromptContext}: each call is the agent's.
+ * The {@link SessionClient} of a {@link DefaultPromptContext}: each call is the agent's. The
+ * requests that wait for a person, permission and elicitation, carry the turn's caller in their
+ * {@code _meta} when they name none themselves; the others go as given.
  */
 final class DefaultSessionClient implements SessionClient {
 
 	private final AcpAsyncAgent agent;
 
-	DefaultSessionClient(AcpAsyncAgent agent) {
+	/** The caller of the prompt turn, from its request's {@code _meta}; null when it named none. */
+	private final @Nullable AcpCaller caller;
+
+	DefaultSessionClient(AcpAsyncAgent agent, @Nullable AcpCaller caller) {
 		this.agent = agent;
+		this.caller = caller;
+	}
+
+	/**
+	 * The caller to add to an outgoing request that waits for a person: the turn's, unless the
+	 * turn has none or the request's {@code _meta} already has an entry under the caller's key.
+	 * @return the caller to add, or null to send the request as given
+	 */
+	private @Nullable AcpCaller callerToAdd(@Nullable Map<String, Object> meta) {
+		return (meta != null && meta.containsKey(AcpCaller.META_KEY)) ? null : this.caller;
 	}
 
 	@Override
@@ -31,7 +50,12 @@ final class DefaultSessionClient implements SessionClient {
 
 	@Override
 	public Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request) {
-		return agent.requestPermission(request);
+		AcpCaller turnCaller = callerToAdd(request.meta());
+		if (turnCaller == null) {
+			return agent.requestPermission(request);
+		}
+		return agent.requestPermission(new AcpSchema.RequestPermissionRequest(request.sessionId(), request.toolCall(),
+				request.options(), turnCaller.addToMeta(request.meta())));
 	}
 
 	@Override
@@ -61,7 +85,13 @@ final class DefaultSessionClient implements SessionClient {
 
 	@Override
 	public Mono<AcpSchema.CreateElicitationResponse> createElicitation(AcpSchema.CreateElicitationRequest request) {
-		return agent.createElicitation(request);
+		AcpCaller turnCaller = callerToAdd(request.meta());
+		if (turnCaller == null) {
+			return agent.createElicitation(request);
+		}
+		return agent.createElicitation(new AcpSchema.CreateElicitationRequest(request.sessionId(), request.toolCallId(),
+				request.requestId(), request.message(), request.mode(), request.requestedSchema(),
+				request.elicitationId(), request.url(), turnCaller.addToMeta(request.meta())));
 	}
 
 	@Override

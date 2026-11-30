@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Who sent a request: `AcpCaller`, in acp-core (`com.agentclientprotocol.sdk.spec`).** A client names the person a
+  request or response is for in its `_meta`, under `"agentclientprotocol.com/java-sdk/caller"`, as
+  `{"id":...,"name":...,"attributes":{...}}` (`name` and `attributes` left out when empty); the wire format beyond
+  `_meta` does not change. `caller.addToMeta(meta)` returns a new `_meta` with the caller added, and
+  `AcpCaller.fromMeta(meta)` reads one back, leniently: a missing or malformed caller is empty, never an error. Attach
+  it to `session/new`, `session/prompt`, and to the `RequestPermissionResponse` of the person who answered. It is the
+  client's claim, trusted as much as the client is; in process, the application is the client, and this is how it tells
+  the agent which of its users acts.
+- **A prompt turn passes its caller on.** During a turn whose `PromptRequest` names a caller, every permission request
+  (`askPermission`, `askChoice`, `client().requestPermission`) and elicitation (`client().createElicitation`) the agent
+  sends through its `PromptContext` or `SyncPromptContext` carries that caller in its `_meta`, unless the request names
+  one itself. File, terminal and extension requests go as given. The answer's `_meta` is the client's: read the
+  answerer with `AcpCaller.fromMeta(response.meta())`, which may be someone other than the turn's caller.
+- **Annotated handlers receive the caller and the signed-in user.** A handler method of an `@AcpAgent` can take an
+  `AcpCaller` parameter (the request's caller, or null) and a `java.security.Principal` parameter (the user the host
+  authenticated for the connection, or null over stdio and in process), extension handlers included. The SDK does not
+  reconcile the two. `AcpInvocationContext` has `getCaller()` and `getPrincipal()`, and its builder `principal(..)`;
+  the resolvers are `AcpCallerResolver` and `PrincipalResolver`, registered by default.
+- **`AcpAgentTransport.principal()`**, the user the host authenticated for the connection: null by default, as for
+  stdio and the in-process transport. `RemoteAcpConnection` takes it in a new constructor and returns it from
+  `principal()`; the HTTP endpoint gives each connection the principal of the request that opened it.
+
+### Changed
+
+- **An HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection to the
+  principal of its `initialize` POST, and a WebSocket connection to that of its handshake. A later POST, GET or DELETE
+  on the connection whose principal differs (by `getName()`; an unauthenticated request and an authenticated one differ
+  too) is refused with 403 before anything is done for it. Before, any request that named the connection id was served.
+
 ## [0.82.0] - 2026-11-28
 
 An `@AcpAgent` runs in the application's own JVM with configuration only, in Spring Boot, Micronaut and

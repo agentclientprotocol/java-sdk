@@ -62,6 +62,13 @@ import java.lang.annotation.Target;
  *   <li>{@code AcpSyncAgent} or {@code AcpAsyncAgent}: the connection's agent, to send session
  *   updates (such as a {@code ConfigOptionUpdate}) and requests to the client outside a prompt
  *   turn</li>
+ *   <li>{@code java.security.Principal}: the user the host authenticated for the connection (over
+ *   HTTP, the principal of the request that opened it), or null over stdio, in process and
+ *   without authentication</li>
+ *   <li>{@code AcpCaller}: who sent this request, as the client declares it in the request's
+ *   {@code _meta}, or null when it names no one. It is the client's claim, not authentication,
+ *   and the SDK does not reconcile it with the principal; in process, the application is the
+ *   client and names its user this way</li>
  * </ul>
  * A parameter that a call cannot fill is rejected when the agent is built
  * ({@code build()} or {@code buildFactory()} throws an {@code IllegalStateException} naming the
