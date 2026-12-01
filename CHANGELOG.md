@@ -155,7 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `QueuedTurn` whose `response()` is a `CompletableFuture<PromptResponse>`. A session's turns are sent one at a time,
   in submission order, each once the agent has answered the one before; sessions do not wait for each other, and the
   queue starts no thread. Each turn is sent as the request that was submitted, so its `_meta` and `AcpCaller` reach
-  the agent unchanged. At most `maxWaitingTurns` (default 32) wait per session; one more is refused with
+  the agent unchanged. A prompt that should reflect what happened while it waited is submitted as a supplier,
+  `submit(sessionId, caller, () -> request)`, which the queue calls once when the turn starts, outside its lock; a
+  supplier that throws, returns null or builds a request for another session fails its turn, and the next one starts.
+  `QueuedTurn.request()` is an `Optional`, empty until such a turn starts; `caller()` is the caller given to `submit`,
+  for display, while the agent sees the caller the built request carries. At most `maxWaitingTurns` (default 32) wait per session; one more is refused with
   `TurnQueueFullException` before anything is sent. `QueuedTurn.cancel()` removes a waiting turn without sending
   anything and stops the running one with `session/cancel`; `cancelAll(sessionId)` and `close()` do the same for a
   session and for the whole queue. `waitingTurns`, `turns` and a `TurnListener` (turn started, turn finished) are

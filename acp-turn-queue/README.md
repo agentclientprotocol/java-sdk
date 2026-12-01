@@ -36,8 +36,25 @@ PromptResponse answer = alices.response().join();   // sent once the agent has a
 - **Order.** A session's turns run one at a time, in the order they were submitted; the next is sent
   when the agent has answered the one before. Different sessions do not wait for each other. The
   queue starts no thread of its own.
-- **Each turn keeps its caller.** A turn is sent as the very `PromptRequest` that was submitted,
-  `_meta` included, so the agent reads each turn's own `AcpCaller` however long it waited.
+- **Each turn keeps its caller.** A turn is sent as the very `PromptRequest` that was submitted (or
+  that its supplier built), `_meta` included, so the agent reads each turn's own `AcpCaller` however
+  long it waited.
+- **A request built when its turn starts.** When a prompt should reflect what happened while it
+  waited, such as what people said since the agent's last turn, submit a supplier instead of a
+  request. The queue calls it once, when the turn starts, and sends what it returns:
+
+  ```java
+  QueuedTurn turn = turns.submit(sessionId, alice,            // alice: for display while waiting
+      () -> new PromptRequest(sessionId, promptWith(saidSinceLastTurn()), alice.addToMeta(null)));
+  ```
+
+  Until the turn starts, `turn.request()` is empty; from then on it holds the built request.
+  `turn.caller()` is the caller given to `submit`, for display. The caller the agent sees is the one
+  the built request carries in its `_meta`; the queue never adds or changes it. The supplier runs
+  outside the queue's lock on the thread that starts the turn (the submitter's when the session is
+  idle, otherwise the one that delivered the previous answer), so it must be quick and must not
+  block. If it throws, returns null, or builds a request for another session, that turn fails,
+  nothing is sent, and the next turn starts. A turn cancelled before it starts is never built.
 - **Bound.** At most `maxWaitingTurns` (32 by default) wait per session, besides the running turn;
   `submit` refuses one more with `TurnQueueFullException`, before anything is sent.
 - **Cancel.** `turn.cancel()` takes a waiting turn out without sending anything; on the running turn

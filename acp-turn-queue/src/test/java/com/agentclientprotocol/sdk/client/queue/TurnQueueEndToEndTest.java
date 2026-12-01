@@ -159,6 +159,31 @@ class TurnQueueEndToEndTest {
 	}
 
 	@Test
+	void aRequestBuiltWhenItsTurnStartsCarriesWhatWasSaidWhileItWaited() throws Exception {
+		AcpTurnQueue queue = AcpTurnQueue.create(client);
+		List<String> saidToPeople = new CopyOnWriteArrayList<>();
+		CountDownLatch blocked = gate("bob first");
+		QueuedTurn bob = queue.submit(prompt("s1", BOB, "bob first"));
+		QueuedTurn alice = queue.submit("s1", ALICE, () -> prompt("s1", ALICE,
+				"since your last turn: [" + String.join("; ", saidToPeople) + "] alice asks"));
+		awaitSeen(1);
+		assertThat(alice.request()).isEmpty();
+		assertThat(queue.turns("s1")).extracting(turn -> turn.caller().orElseThrow().id())
+			.containsExactly("bob", "alice");
+
+		saidToPeople.add("carol: the photos arrived");
+		saidToPeople.add("dave: estimate attached");
+		blocked.countDown();
+
+		await(bob);
+		assertThat(await(alice).stopReason()).isEqualTo(StopReason.END_TURN);
+		assertThat(seen).containsExactly("s1:bob:bob first",
+				"s1:alice:since your last turn: [carol: the photos arrived; dave: estimate attached] alice asks");
+		assertThat(alice.request()).isPresent();
+		assertThat(overlaps).hasValue(0);
+	}
+
+	@Test
 	void sessionsRunIndependently() {
 		AcpTurnQueue queue = AcpTurnQueue.create(client.async());
 		CountDownLatch blocked = gate("slow");

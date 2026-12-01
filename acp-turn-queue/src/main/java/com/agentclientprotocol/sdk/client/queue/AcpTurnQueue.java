@@ -12,10 +12,13 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
 import com.agentclientprotocol.sdk.util.Assert;
@@ -46,11 +49,13 @@ import reactor.core.publisher.Mono;
  * CancellationSignal)} and starts the next turn from the thread that delivers the answer.
  *
  * <p><b>Requests.</b> Each turn is sent as the very {@code PromptRequest} that was submitted. Its
- * {@code _meta}, and with it the turn's {@link com.agentclientprotocol.sdk.spec.AcpCaller}, reaches
- * the agent unchanged, so every turn keeps its own sender however long it waited.
+ * {@code _meta}, and with it the turn's {@link AcpCaller}, reaches the agent unchanged, so every
+ * turn keeps its own sender however long it waited. A prompt that should reflect what happened
+ * while it waited is submitted as a supplier instead, {@link #submit(String, AcpCaller, Supplier)},
+ * and built when its turn starts; the request it builds is sent just as unchanged.
  *
  * <p><b>Bound.</b> At most {@link Builder#maxWaitingTurns} turns wait per session, besides the
- * running one; {@link #submit} refuses one more with {@link TurnQueueFullException}.
+ * running one; {@code submit} refuses one more with {@link TurnQueueFullException}.
  *
  * <p><b>Stopping.</b> {@link QueuedTurn#cancel()} takes a waiting turn out without sending
  * anything, and stops a running one with {@code session/cancel}. {@link #cancelAll} does both for
@@ -163,20 +168,72 @@ public final class AcpTurnQueue implements AutoCloseable {
 	public QueuedTurn submit(PromptRequest request) {
 		Assert.notNull(request, "The prompt request must not be null");
 		Assert.hasText(request.sessionId(), "The prompt request must name a session");
+		return enqueue(request.sessionId(), lane -> QueuedTurn.of(this, lane, request));
+	}
+
+	/**
+	 * Submits a prompt turn whose request is built when the turn starts, with no caller known
+	 * before then; see {@link #submit(String, AcpCaller, Supplier)}.
+	 * @param sessionId the session
+	 * @param requestAtStart builds the request when the turn starts
+	 * @return the turn, to follow and to cancel
+	 * @throws TurnQueueFullException if the session already has the most waiting turns allowed
+	 * @throws IllegalStateException if the queue is closed
+	 * @throws IllegalArgumentException if {@code sessionId} is blank or {@code requestAtStart} is
+	 * null
+	 */
+	public QueuedTurn submit(String sessionId, Supplier<PromptRequest> requestAtStart) {
+		return submit(sessionId, null, requestAtStart);
+	}
+
+	/**
+	 * Submits a prompt turn whose request is built when the turn starts, for a prompt that should
+	 * reflect what happened while it waited, such as what people said since the agent's last turn.
+	 * The turn waits as {@link #submit(PromptRequest)} turns do; when it starts, the queue calls
+	 * {@code requestAtStart} and sends what it returns, {@code _meta} included.
+	 *
+	 * <p>The supplier is called once, outside the queue's lock, on the thread that starts the turn:
+	 * the submitting thread when the session is idle, otherwise the thread that delivered the
+	 * previous turn's answer. It must be quick and must not block, and in particular must not wait
+	 * for a turn of this queue. It is not called for a turn cancelled before it started. If it
+	 * throws, returns null, or returns a request for another session, the turn fails
+	 * ({@link QueuedTurn.State#FAILED}, its response completing with that exception or an
+	 * {@link IllegalStateException}), nothing is sent, and the session's next turn starts.
+	 *
+	 * <p>{@code caller} is for display only: it is {@link QueuedTurn#caller()} from submit on, so a
+	 * UI can show whose turn waits. The caller the agent sees is the one the built request carries
+	 * in its {@code _meta} (normally {@code caller.addToMeta(...)}); the queue never adds, changes
+	 * or checks it.
+	 * @param sessionId the session; the built request must name it
+	 * @param caller who the turn is for, for display, or null for none
+	 * @param requestAtStart builds the request when the turn starts
+	 * @return the turn, to follow and to cancel
+	 * @throws TurnQueueFullException if the session already has the most waiting turns allowed
+	 * @throws IllegalStateException if the queue is closed
+	 * @throws IllegalArgumentException if {@code sessionId} is blank or {@code requestAtStart} is
+	 * null
+	 */
+	public QueuedTurn submit(String sessionId, @Nullable AcpCaller caller, Supplier<PromptRequest> requestAtStart) {
+		Assert.hasText(sessionId, "The session id must not be blank");
+		Assert.notNull(requestAtStart, "The request supplier must not be null");
+		return enqueue(sessionId, lane -> QueuedTurn.later(this, lane, sessionId, caller, requestAtStart));
+	}
+
+	private QueuedTurn enqueue(String sessionId, Function<Lane, QueuedTurn> newTurn) {
 		QueuedTurn turn;
 		synchronized (this.lock) {
 			if (this.closed) {
 				throw new IllegalStateException("The turn queue is closed");
 			}
-			Lane lane = this.lanes.get(request.sessionId());
+			Lane lane = this.lanes.get(sessionId);
 			if (lane != null && lane.waiting.size() >= this.maxWaitingTurns) {
-				throw new TurnQueueFullException(request.sessionId(), this.maxWaitingTurns);
+				throw new TurnQueueFullException(sessionId, this.maxWaitingTurns);
 			}
 			if (lane == null) {
-				lane = new Lane(request.sessionId());
-				this.lanes.put(request.sessionId(), lane);
+				lane = new Lane(sessionId);
+				this.lanes.put(sessionId, lane);
 			}
-			turn = new QueuedTurn(this, request, lane);
+			turn = newTurn.apply(lane);
 			if (lane.running != null) {
 				lane.waiting.add(turn);
 				return turn;
@@ -339,26 +396,43 @@ public final class AcpTurnQueue implements AutoCloseable {
 		}
 	}
 
+	/**
+	 * Builds the turn's request if it has none yet, tells the listener, and sends it; a request
+	 * that cannot be built, or a send that throws, fails the turn.
+	 */
 	private void send(QueuedTurn turn) {
+		PromptRequest request;
+		try {
+			request = turn.buildRequest();
+		}
+		catch (RuntimeException ex) {
+			notify(this.listener::turnStarted, turn);
+			finish(turn, false, future -> future.completeExceptionally(ex));
+			return;
+		}
 		notify(this.listener::turnStarted, turn);
 		try {
-			this.sender.send(turn.request(), turn.stop(), new TurnCallback() {
-
-				@Override
-				public void answered(PromptResponse response) {
-					finish(turn, true, future -> future.complete(response));
-				}
-
-				@Override
-				public void failed(Throwable error) {
-					finish(turn, false, future -> future.completeExceptionally(error));
-				}
-
-			});
+			this.sender.send(request, turn.stop(), callback(turn));
 		}
 		catch (RuntimeException ex) {
 			finish(turn, false, future -> future.completeExceptionally(ex));
 		}
+	}
+
+	private TurnCallback callback(QueuedTurn turn) {
+		return new TurnCallback() {
+
+			@Override
+			public void answered(PromptResponse response) {
+				finish(turn, true, future -> future.complete(response));
+			}
+
+			@Override
+			public void failed(Throwable error) {
+				finish(turn, false, future -> future.completeExceptionally(error));
+			}
+
+		};
 	}
 
 	/**

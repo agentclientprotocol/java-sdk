@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
@@ -21,11 +22,16 @@ import org.jetbrains.lincheck.datastructures.Validate;
 import org.junit.jupiter.api.Test;
 
 /**
- * Model checks {@link AcpTurnQueue} with Lincheck: submitters, the agent answering a session's
+ * Model checks {@link AcpTurnQueue} with Lincheck: submitters (with a request, and with a
+ * supplier that builds it when the turn starts), the agent answering a session's
  * running turn, {@code cancelAll} and {@code close} race on two sessions with a bound of one
  * waiting turn. The sequential specification is the queue itself run one operation at a time.
  * Checked after every interleaving: a session never had two prompts out at once, and the queue's
  * view of each session is a running turn followed by waiting ones (none once closed).
+ *
+ * <p>A supplier that fails is left to the stress and unit tests: its turn is running while the
+ * supplier runs, outside the queue's lock, and then ends by itself, a moment a sequential
+ * specification, where the failure is part of {@code submit}, cannot show.
  */
 class AcpTurnQueueLincheckTest {
 
@@ -68,10 +74,27 @@ class AcpTurnQueueLincheckTest {
 
 		@Operation
 		public String submit(@Param(name = "session") int session) {
+			// a distinct prompt per submit: requests are records, compared by value
+			PromptRequest request = new PromptRequest("s" + session,
+					List.of(new TextContent("turn " + submitted.incrementAndGet())));
 			try {
-				// a distinct prompt per submit: requests are records, compared by value
-				queue.submit(new PromptRequest("s" + session,
-						List.of(new TextContent("turn " + submitted.incrementAndGet()))));
+				queue.submit(request);
+				return "OK";
+			}
+			catch (TurnQueueFullException ex) {
+				return "FULL";
+			}
+			catch (IllegalStateException ex) {
+				return "CLOSED";
+			}
+		}
+
+		/** A turn whose request is built when it starts. */
+		@Operation
+		public String submitLater(@Param(name = "session") int session) {
+			RequestAtStart requestAtStart = new RequestAtStart("s" + session, "turn " + submitted.incrementAndGet());
+			try {
+				queue.submit(requestAtStart.sessionId, null, requestAtStart);
 				return "OK";
 			}
 			catch (TurnQueueFullException ex) {
@@ -84,24 +107,29 @@ class AcpTurnQueueLincheckTest {
 
 		/**
 		 * The agent answers the session's running turn. A turn becomes running under the queue's
-		 * lock and its prompt is sent just after the lock is released, so the agent waits for the
-		 * prompt to arrive, as a real agent answers only what it has received. Only the agent ends
-		 * a running turn, so the turn read here is still the running one when it is answered.
+		 * lock, and its request is built and sent just after the lock is released, so the agent
+		 * waits for the prompt to arrive, as a real agent answers only what it has received. Only
+		 * this answer ends a running turn here, so the turn read is still running when answered.
 		 */
 		@Operation(nonParallelGroup = "agent")
 		public boolean answer(@Param(name = "session") int session) {
-			List<QueuedTurn> turns = queue.turns("s" + session);
-			if (turns.isEmpty()) {
-				return false;
+			while (true) {
+				List<QueuedTurn> turns = queue.turns("s" + session);
+				if (turns.isEmpty()) {
+					return false;
+				}
+				QueuedTurn running = turns.get(0);
+				while (running.state() == QueuedTurn.State.RUNNING) {
+					PromptRequest sent = running.request().orElse(null);
+					AcpTurnQueue.TurnCallback done = (sent != null) ? byRequest.remove(sent) : null;
+					if (done != null) {
+						out.remove("s" + session, done);
+						done.answered(PromptResponse.endTurn());
+						return true;
+					}
+					Thread.onSpinWait();
+				}
 			}
-			PromptRequest running = turns.get(0).request();
-			AcpTurnQueue.TurnCallback done;
-			while ((done = byRequest.remove(running)) == null) {
-				Thread.onSpinWait();
-			}
-			out.remove("s" + session, done);
-			done.answered(PromptResponse.endTurn());
-			return true;
 		}
 
 		@Operation
@@ -139,6 +167,30 @@ class AcpTurnQueueLincheckTest {
 					throw new IllegalStateException("the queue and the agent disagree about s" + session);
 				}
 			}
+		}
+
+	}
+
+	/**
+	 * Builds a turn's request when it starts. A class rather than a lambda: the operations create
+	 * no lambda, because linking a lambda's call site the first time runs inside the model-checked
+	 * operation, and how much of that JDK code runs depends on what the JVM linked earlier, which
+	 * Lincheck reports as a hang in one execution and non-determinism in its replay.
+	 */
+	static final class RequestAtStart implements Supplier<PromptRequest> {
+
+		final String sessionId;
+
+		private final String text;
+
+		RequestAtStart(String sessionId, String text) {
+			this.sessionId = sessionId;
+			this.text = text;
+		}
+
+		@Override
+		public PromptRequest get() {
+			return new PromptRequest(this.sessionId, List.of(new TextContent(this.text)));
 		}
 
 	}

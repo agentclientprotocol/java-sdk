@@ -6,16 +6,18 @@ package com.agentclientprotocol.sdk.client.queue;
 
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
+import org.jspecify.annotations.Nullable;
 
 /**
- * One prompt turn submitted to an {@link AcpTurnQueue}: its request, exactly as submitted, where it
- * stands ({@link #state()}), the agent's answer when it comes ({@link #response()}), and a stop
- * button ({@link #cancel()}). Safe to use from any thread.
+ * One prompt turn submitted to an {@link AcpTurnQueue}: its session and caller, its request once
+ * known ({@link #request()}), where it stands ({@link #state()}), the agent's answer when it comes
+ * ({@link #response()}), and a stop button ({@link #cancel()}). Safe to use from any thread.
  *
  * @author Mark Pollack
  * @since 0.83.0
@@ -34,7 +36,10 @@ public final class QueuedTurn {
 		/** The agent answered; {@link #response()} holds the answer, whatever its stop reason. */
 		COMPLETED,
 
-		/** The prompt failed, as the client's prompt call failed; {@link #response()} holds the error. */
+		/**
+		 * The prompt failed, as the client's prompt call failed, or its request could not be built;
+		 * {@link #response()} holds the error.
+		 */
 		FAILED,
 
 		/**
@@ -47,7 +52,12 @@ public final class QueuedTurn {
 
 	private final AcpTurnQueue queue;
 
-	private final PromptRequest request;
+	private final String sessionId;
+
+	private final @Nullable AcpCaller caller;
+
+	/** Builds the request when the turn starts; for a turn submitted with its request, returns it. */
+	private final Supplier<PromptRequest> requestAtStart;
 
 	private final AcpTurnQueue.Lane lane;
 
@@ -55,42 +65,70 @@ public final class QueuedTurn {
 
 	private final TurnFuture response = new TurnFuture();
 
+	/** The request: set at submit, or when the turn starts for the supplier form. */
+	private volatile @Nullable PromptRequest request;
+
 	/** Written under the queue's lock; read anywhere. */
 	private volatile State state = State.WAITING;
 
 	/** Whether the stop signal has been claimed; guarded by the queue's lock. */
 	private boolean stopRequested;
 
-	QueuedTurn(AcpTurnQueue queue, PromptRequest request, AcpTurnQueue.Lane lane) {
+	private QueuedTurn(AcpTurnQueue queue, AcpTurnQueue.Lane lane, String sessionId, @Nullable AcpCaller caller,
+			@Nullable PromptRequest request, Supplier<PromptRequest> requestAtStart) {
 		this.queue = queue;
-		this.request = request;
 		this.lane = lane;
+		this.sessionId = sessionId;
+		this.caller = caller;
+		this.request = request;
+		this.requestAtStart = requestAtStart;
+	}
+
+	/** A turn submitted with its request. */
+	static QueuedTurn of(AcpTurnQueue queue, AcpTurnQueue.Lane lane, PromptRequest request) {
+		return new QueuedTurn(queue, lane, request.sessionId(), AcpCaller.fromMeta(request.meta()).orElse(null),
+				request, () -> request);
+	}
+
+	/** A turn whose request is built when it starts. */
+	static QueuedTurn later(AcpTurnQueue queue, AcpTurnQueue.Lane lane, String sessionId, @Nullable AcpCaller caller,
+			Supplier<PromptRequest> requestAtStart) {
+		return new QueuedTurn(queue, lane, sessionId, caller, null, requestAtStart);
 	}
 
 	/**
-	 * The prompt request, the same object that was submitted and that is sent, {@code _meta}
-	 * included: the queue never merges, rewrites or drops it.
-	 * @return the request
+	 * The prompt request, as it is sent, {@code _meta} included: the queue never merges, rewrites
+	 * or drops it. For a turn submitted with its request ({@link AcpTurnQueue#submit(PromptRequest)})
+	 * it is that very object, present from the start. For a turn whose request is built when it
+	 * starts ({@link AcpTurnQueue#submit(String, AcpCaller, Supplier)}) it is empty while the turn
+	 * waits, and present from the moment the turn starts, before
+	 * {@link TurnListener#turnStarted} is called; it stays empty if the turn was cancelled before it
+	 * started or its supplier failed.
+	 * @return the request, or empty while it is not built yet
 	 */
-	public PromptRequest request() {
-		return this.request;
+	public Optional<PromptRequest> request() {
+		return Optional.ofNullable(this.request);
 	}
 
 	/**
 	 * The session the turn is for.
-	 * @return the request's session id
+	 * @return the session id
 	 */
 	public String sessionId() {
-		return this.request.sessionId();
+		return this.sessionId;
 	}
 
 	/**
-	 * The person the turn is for, read from the request's {@code _meta} as
-	 * {@link AcpCaller#fromMeta} reads it.
-	 * @return the caller, or empty when the request names none
+	 * The person the turn is for, known from submit on, for display. For a turn submitted with its
+	 * request it is the request's caller, read from its {@code _meta} as {@link AcpCaller#fromMeta}
+	 * reads it. For a turn whose request is built when it starts it is the caller given to
+	 * {@code submit}. Either way the caller that reaches the agent is the one the sent request
+	 * carries in its {@code _meta}; this value does not change it, and does not change when the
+	 * request is built.
+	 * @return the caller, or empty when none is known
 	 */
 	public Optional<AcpCaller> caller() {
-		return AcpCaller.fromMeta(this.request.meta());
+		return Optional.ofNullable(this.caller);
 	}
 
 	/**
@@ -105,7 +143,8 @@ public final class QueuedTurn {
 	 * The agent's answer. It completes with the {@code PromptResponse} when the agent answers,
 	 * whatever the stop reason ({@code cancelled} after {@link #cancel()} on a running turn);
 	 * exceptionally with the client's error when the prompt fails, as
-	 * {@code AcpAsyncClient.prompt} fails; and with a
+	 * {@code AcpAsyncClient.prompt} fails, or with the supplier's exception, or an
+	 * {@link IllegalStateException}, when the request could not be built; and with a
 	 * {@link java.util.concurrent.CancellationException} when the turn is cancelled before it
 	 * started.
 	 *
@@ -138,6 +177,27 @@ public final class QueuedTurn {
 	public String toString() {
 		return "QueuedTurn[session=" + sessionId() + ", caller="
 				+ caller().map(AcpCaller::id).orElse("none") + ", state=" + this.state + "]";
+	}
+
+	/**
+	 * The request to send: the submitted one, or the one the supplier builds now, which must not
+	 * be null and must be for this turn's session. Called once, by the thread that starts the turn.
+	 */
+	PromptRequest buildRequest() {
+		PromptRequest built = this.request;
+		if (built != null) {
+			return built;
+		}
+		@Nullable PromptRequest supplied = this.requestAtStart.get();
+		if (supplied == null) {
+			throw new IllegalStateException("The request supplier for session " + this.sessionId + " returned null");
+		}
+		if (!this.sessionId.equals(supplied.sessionId())) {
+			throw new IllegalStateException("The request supplier for session " + this.sessionId
+					+ " built a request for session " + supplied.sessionId());
+		}
+		this.request = supplied;
+		return supplied;
 	}
 
 	AcpTurnQueue.Lane lane() {
