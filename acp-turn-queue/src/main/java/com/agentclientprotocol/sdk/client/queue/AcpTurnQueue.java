@@ -74,7 +74,8 @@ import reactor.core.publisher.Mono;
  * running one; {@code submit} refuses one more with {@link TurnQueueFullException}.
  *
  * <p><b>Stopping.</b> {@link QueuedTurn#cancel()} takes a waiting turn out without sending
- * anything, and stops a running one with {@code session/cancel}. {@link #cancelAll} does both for
+ * anything, and stops a running one with {@code session/cancel}. {@link #cancelRunning} stops a
+ * session's running turn and leaves its waiting turns queued. {@link #cancelAll} does both for
  * every turn of a session, and {@link #close()} for every session, refusing new turns from then
  * on. A running turn always ends with the agent's answer: the queue never abandons a prompt the
  * agent is still working on, because the agent would refuse the session's next prompt until it
@@ -340,6 +341,37 @@ public final class AcpTurnQueue implements AutoCloseable {
 		finishCancelled(removed, "Cancelled with the other turns of session " + sessionId);
 		stopped.forEach(turn -> turn.stop().cancel());
 		return removed.size();
+	}
+
+	/**
+	 * Stops the running turn of a session, if it has one, as {@link QueuedTurn#cancel()} stops a
+	 * running turn: the client sends {@code session/cancel} for the session, and the turn ends with
+	 * the agent's answer, normally stop reason {@code cancelled}. The waiting turns stay queued and
+	 * run after it, in order. A turn already asked to stop is not asked again: nothing more is sent.
+	 * A "Stop" button calls this; {@link #cancelAll} also removes the waiting turns.
+	 * @param sessionId the session
+	 * @return {@code true} if the session had a running turn, also one already asked to stop;
+	 * {@code false} if it had none, or its turn is ending
+	 */
+	public boolean cancelRunning(String sessionId) {
+		@Nullable QueuedTurn stopped = null;
+		synchronized (this.lock) {
+			Lane lane = this.lanes.get(sessionId);
+			if (lane == null) {
+				return false;
+			}
+			QueuedTurn running = lane.runningTurn();
+			if (running.state() != QueuedTurn.State.RUNNING) {
+				return false;
+			}
+			if (running.claimStop()) {
+				stopped = running;
+			}
+		}
+		if (stopped != null) {
+			stopped.stop().cancel();
+		}
+		return true;
 	}
 
 	/**

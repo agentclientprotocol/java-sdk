@@ -443,6 +443,54 @@ class AcpTurnQueueTest {
 	}
 
 	@Test
+	void cancelRunningStopsTheRunningTurnAndLeavesTheWaitingOnesQueued() {
+		AcpTurnQueue queue = queue(4);
+		QueuedTurn one = queue.submit(prompt("s1", "bob", "one"));
+		QueuedTurn two = queue.submit(prompt("s1", "alice", "two"));
+		QueuedTurn other = queue.submit(prompt("s2", "carol", "other"));
+
+		assertThat(queue.cancelRunning("s1")).isTrue();
+
+		assertThat(sender.get(0).stop().isCancelled()).isTrue();
+		assertThat(one.state()).isEqualTo(State.RUNNING);
+		assertThat(one.response()).isNotDone();
+		assertThat(two.state()).isEqualTo(State.WAITING);
+		assertThat(queue.turns("s1")).containsExactly(one, two);
+		assertThat(sender.get(1).stop().isCancelled()).as("another session's turn").isFalse();
+		assertThat(other.state()).isEqualTo(State.RUNNING);
+		// asked again: still running, nothing more to send
+		assertThat(queue.cancelRunning("s1")).isTrue();
+		assertThat(one.cancel()).isFalse();
+
+		sender.get(0).answer(PromptResponse.cancelled());
+
+		assertThat(one.response()).isCompletedWithValue(PromptResponse.cancelled());
+		assertThat(two.state()).isEqualTo(State.RUNNING);
+		assertThat(sender.sent).hasSize(3);
+		assertThat(sender.get(2).stop().isCancelled()).isFalse();
+		assertThat(events).containsSubsequence("finished one COMPLETED", "started two");
+	}
+
+	@Test
+	void cancelRunningWithoutARunningTurnStopsNothing() {
+		AcpTurnQueue queue = queue(4);
+		assertThat(queue.cancelRunning("unknown")).isFalse();
+		QueuedTurn one = queue.submit(prompt("s1", "bob", "one"));
+		QueuedTurn two = queue.submit(prompt("s1", "alice", "two"));
+		List<Boolean> whileEnding = new CopyOnWriteArrayList<>();
+		one.response().whenComplete((response, error) -> whileEnding.add(queue.cancelRunning("s1")));
+
+		sender.get(0).answer(PromptResponse.endTurn());
+
+		assertThat(whileEnding).as("the turn is ending, the next has not started").containsExactly(false);
+		assertThat(sender.get(0).stop().isCancelled()).isFalse();
+		assertThat(two.state()).isEqualTo(State.RUNNING);
+		sender.get(1).answer(PromptResponse.endTurn());
+		assertThat(queue.cancelRunning("s1")).isFalse();
+		assertThat(sender.get(1).stop().isCancelled()).isFalse();
+	}
+
+	@Test
 	void closeCancelsTheWaitingTurnsAtOnceStopsTheRunningOnesAndRefusesNewTurns() {
 		AcpTurnQueue queue = queue(4);
 		QueuedTurn one = queue.submit(prompt("s1", "bob", "one"));

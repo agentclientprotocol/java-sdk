@@ -190,6 +190,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there for chat UIs. The module depends on acp-core only and is not part of the ACP specification; the core's
   single-turn rule is unchanged. The framework integrations do not create a queue; the module README shows the bean
   an application declares in Spring Boot, Micronaut and Quarkus.
+- **`AcpTurnQueue.cancelRunning(sessionId)` stops a session's running turn and leaves its waiting turns queued**, for
+  a "Stop" button: the running turn is stopped with `session/cancel`, as `QueuedTurn.cancel()` stops it, and ends with
+  the agent's answer; the waiting turns then run in order. It returns whether the session had a running turn (also
+  one already asked to stop, which is not asked again). It replaces filtering `turns(sessionId)` for `RUNNING` and
+  calling `cancel()`.
 
 ### Changed
 

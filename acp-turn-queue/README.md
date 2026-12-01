@@ -70,8 +70,10 @@ PromptResponse answer = alices.response().join();   // sent once the agent has a
   `submit` refuses one more with `TurnQueueFullException`, before anything is sent.
 - **Cancel.** `turn.cancel()` takes a waiting turn out without sending anything; on the running turn
   it sends `session/cancel`, and the turn ends with the agent's answer (normally stop reason
-  `cancelled`). `cancelAll(sessionId)` does this for every turn of a session, and `close()` for the
-  whole queue, which then refuses new turns. Waiting turns cancelled by either complete with a
+  `cancelled`). `cancelRunning(sessionId)` stops a session's running turn, if it has one, and leaves its
+  waiting turns queued to run next, which is what a "Stop" button wants; it returns whether there was a
+  running turn. `cancelAll(sessionId)` cancels every turn of a session, and `close()` the whole queue,
+  which then refuses new turns. Waiting turns cancelled by `cancelAll` or `close` complete with a
   `CancellationException` before the call returns.
 - **For a UI.** `waitingTurns(sessionId)`, `turns(sessionId)` (the running turn, then the waiting
   ones, each with its `caller()` and `state()`), and a `TurnListener` told when a turn starts and

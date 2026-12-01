@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Model checks {@link AcpTurnQueue} with Lincheck: submitters (with a request, and with a
  * supplier that builds it when the turn starts), the agent answering a session's
- * running turn, {@code cancelAll} and {@code close} race on two sessions with a bound of one
+ * running turn, {@code cancelRunning}, {@code cancelAll} and {@code close} race on two sessions with a bound of one
  * waiting turn. The sequential specification is the queue itself run one operation at a time.
  * Checked after every interleaving: a session never had two prompts out at once, and the queue's
  * view of each session is a running turn followed by waiting ones (none once closed).
@@ -138,6 +138,12 @@ class AcpTurnQueueLincheckTest {
 		@Operation
 		public int waiting(@Param(name = "session") int session) {
 			return queue.waitingTurns("s" + session);
+		}
+
+		/** Stops the running turn; it still ends only when the agent answers it. */
+		@Operation
+		public boolean cancelRunning(@Param(name = "session") int session) {
+			return queue.cancelRunning("s" + session);
 		}
 
 		@Operation
