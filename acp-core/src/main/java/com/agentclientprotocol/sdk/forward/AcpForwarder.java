@@ -97,7 +97,10 @@ import reactor.util.context.Context;
  * the downstream answer, normally stop reason {@code cancelled}, which the upstream handler can
  * return as its own. When the upstream SDK gives up on the handler (its cancel grace period, or a
  * {@code $/cancel_request}), it disposes the handler's {@code Mono}, and with it the downstream
- * prompt, which sends the downstream agent a {@code $/cancel_request}.
+ * prompt, which sends the downstream agent a {@code $/cancel_request}. A downstream permission
+ * request still waiting for the upstream answer is answered {@code cancelled} by the downstream
+ * client after it has sent {@code session/cancel}, so the downstream agent knows its turn was
+ * cancelled when that answer resumes it.
  *
  * <p><b>Between turns.</b> A session update of a downstream session that no {@code forward} call
  * binds (the downstream agent sent it after its turn, outside any turn, or for a prompt sent

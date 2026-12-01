@@ -86,6 +86,9 @@ class AcpForwarderTest {
 
 	private final List<PromptRequest> downstreamPrompts = new CopyOnWriteArrayList<>();
 
+	/** What each {@code forward} call returned to the upstream agent: the downstream answers. */
+	private final List<PromptResponse> forwardedAnswers = new CopyOnWriteArrayList<>();
+
 	/** What the downstream agent does in a turn. */
 	private volatile BiFunction<PromptRequest, PromptContext, Mono<PromptResponse>> downstreamTurn = (request,
 			context) -> Mono.just(PromptResponse.endTurn());
@@ -152,8 +155,9 @@ class AcpForwarderTest {
 		AcpAgent.async(upstreamPair.agentTransport())
 			.requestTimeout(TIMEOUT)
 			.initializeHandler(request -> Mono.just(InitializeResponse.ok()))
-			.promptHandler((request, context) -> forwarder.forward(context, downstream,
-					new PromptRequest("d-" + request.sessionId(), request.prompt())))
+			.promptHandler((request, context) -> forwarder
+				.forward(context, downstream, new PromptRequest("d-" + request.sessionId(), request.prompt()))
+				.doOnNext(forwardedAnswers::add))
 			.build()
 			.start()
 			.block(TIMEOUT);
@@ -338,6 +342,45 @@ class AcpForwarderTest {
 		assertThat(response.stopReason()).isEqualTo(StopReason.CANCELLED);
 		assertThat(downstreamCancelled).isTrue();
 		assertThat(upstreamUpdates).containsExactly("u1|message:started");
+		client.closeGracefully().block(TIMEOUT);
+	}
+
+	// ACP v1, prompt turn, Cancellation: the upstream client sends session/cancel before it answers the
+	// pending permission request cancelled, so the downstream agent learns of the cancel first too
+	@Test
+	void cancellingWhileTheUpstreamClientIsAskedForPermissionEndsTheForwardedTurnCancelled() throws Exception {
+		List<String> downstreamAnswers = new CopyOnWriteArrayList<>();
+		downstreamTurn = (request, context) -> context.client()
+			.requestPermission(permission(request.sessionId(), "t1", null))
+			.doOnNext(answer -> downstreamAnswers.add(answer.outcome().getClass().getSimpleName()
+					+ (context.isCancelled() ? " after the cancel" : " before any cancel")))
+			// like a CLI, it carries on once answered
+			.thenReturn(PromptResponse.endTurn());
+		AcpForwarder forwarder = AcpForwarder.create();
+		startDownstreamAgent();
+		startUpstreamAgent(forwarder, downstreamClient(forwarder));
+		CountDownLatch asked = new CountDownLatch(1);
+		AcpAsyncClient client = AcpClient.async(upstreamPair.clientTransport())
+			.requestTimeout(TIMEOUT)
+			// the person is still looking at the dialog when the turn is stopped
+			.requestPermissionHandler(request -> {
+				asked.countDown();
+				return Mono.never();
+			})
+			.build();
+		client.initialize().block(TIMEOUT);
+		CancellationSignal stop = new CancellationSignal();
+		Mono<PromptResponse> turn = client.prompt(prompt("u1", BOB), stop).cache();
+		turn.subscribe(response -> {
+		}, error -> {
+		});
+		assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
+
+		stop.cancel();
+
+		assertThat(turn.block(TIMEOUT).stopReason()).isEqualTo(StopReason.CANCELLED);
+		assertThat(forwardedAnswers).extracting(PromptResponse::stopReason).containsExactly(StopReason.CANCELLED);
+		assertThat(downstreamAnswers).containsExactly("PermissionCancelled after the cancel");
 		client.closeGracefully().block(TIMEOUT);
 	}
 

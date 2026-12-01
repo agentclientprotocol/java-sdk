@@ -311,6 +311,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   begins (`ShutdownEvent`), before any bean is destroyed, and waits until Micronaut has written each stream's end
   (`HttpRequestTerminatedEvent`), at most two seconds beyond the endpoint's own close.
 - The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
+- **`cancel` sends `session/cancel` before it answers the pending permission requests.** `AcpAsyncClient.cancel` and
+  `AcpSyncClient.cancel` (and a `prompt(request, stop)` whose signal is cancelled) answered the session's pending
+  `session/request_permission` requests `cancelled` first and sent the notification after, so an agent could resume
+  from that answer before it learned its turn was cancelled and end it `end_turn`, as a CLI behind an `AcpForwarder`
+  did. The client now hands `session/cancel` to the transport first and answers the requests once the transport has
+  taken it, so the agent receives the cancel before the answers on every transport, and a Java agent ends the turn
+  `cancelled`. The returned `Mono` completes, and the synchronous call returns, once both are done.
 
 ## [0.82.0] - 2026-11-28
 

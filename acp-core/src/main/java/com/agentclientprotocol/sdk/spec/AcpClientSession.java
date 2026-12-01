@@ -502,7 +502,8 @@ public class AcpClientSession implements AcpSession {
 	/**
 	 * Answers every {@code session/request_permission} request of a session the agent is still
 	 * waiting on with the {@code cancelled} outcome, and stops its handler; the client calls this
-	 * when it sends {@code session/cancel} for the session (ACP v1, prompt turn, Cancellation).
+	 * once it has handed {@code session/cancel} for the session to the transport, so the agent
+	 * receives the cancel before these answers (ACP v1, prompt turn, Cancellation).
 	 * @param sessionId the session whose prompt turn is being cancelled
 	 * @return how many requests were answered
 	 */

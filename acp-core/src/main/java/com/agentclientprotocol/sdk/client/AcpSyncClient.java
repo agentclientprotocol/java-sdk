@@ -452,8 +452,15 @@ public class AcpSyncClient implements AutoCloseable {
 	 * reason {@code cancelled}. Send the next prompt on the session once that answer has arrived:
 	 * until then the agent refuses it (ACP v1, prompt turn, Cancellation).
 	 *
-	 * <p>Returns once the notification has been handed to the transport, so it can be called from
-	 * another thread while {@link #prompt} blocks.
+	 * <p>The client also answers every {@code session/request_permission} request of the session it
+	 * is still handling with the {@code cancelled} outcome, as ACP requires, and stops its
+	 * permission handler, only after the transport has taken the notification: the agent receives
+	 * {@code session/cancel} before those answers, so an agent that resumes on an answer already
+	 * knows its turn was cancelled ({@link AcpAsyncClient#cancel}).
+	 *
+	 * <p>Returns once the notification has been handed to the transport and the pending permission
+	 * requests have been answered, so it can be called from another thread while {@link #prompt}
+	 * blocks.
 	 * @param notification the session ID
 	 * @see AcpSchema#METHOD_SESSION_CANCEL
 	 */

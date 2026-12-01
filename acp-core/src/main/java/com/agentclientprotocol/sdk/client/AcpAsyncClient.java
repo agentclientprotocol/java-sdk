@@ -703,25 +703,43 @@ public class AcpAsyncClient {
 	 * reach the session update handlers as usual, and then answers the pending prompt with stop
 	 * reason {@code cancelled}. Send the next prompt on the session once that answer has arrived:
 	 * until then the agent refuses it (ACP v1, prompt turn, Cancellation).
+	 *
+	 * <p>The client also answers every {@code session/request_permission} request of the session it
+	 * is still handling with the {@code cancelled} outcome, as ACP requires, and stops its
+	 * permission handler. It does so only once the transport has taken the notification, so the
+	 * agent receives {@code session/cancel} before those answers: an agent that resumes on an
+	 * answer already knows its turn was cancelled and ends it {@code cancelled}. If the
+	 * notification cannot be sent, the requests are answered all the same, and the returned
+	 * {@code Mono} fails.
 	 * @param notification the session ID
 	 * @return a {@code Mono} that completes when the notification has been handed to the transport
+	 * and the pending permission requests have been answered
 	 * @see AcpSchema#METHOD_SESSION_CANCEL
 	 */
 	public Mono<Void> cancel(AcpSchema.CancelNotification notification) {
 		Assert.notNull(notification, "Cancel notification must not be null");
 		logger.debug("Canceling operations for session: {}", notification.sessionId());
-		return afterInitialize(AcpSchema.METHOD_SESSION_CANCEL, AcpAsyncClient::initializedOnly, () -> {
-			// ACP v1, prompt turn, Cancellation: "The Client MUST respond to all pending
-			// session/request_permission requests with the cancelled outcome."
-			if (session instanceof AcpClientSession clientSession) {
-				int answered = clientSession.cancelPermissionRequests(notification.sessionId());
-				if (answered > 0) {
-					logger.debug("Answered {} pending permission request(s) of session {} with cancelled", answered,
-							notification.sessionId());
-				}
+		return afterInitialize(AcpSchema.METHOD_SESSION_CANCEL, AcpAsyncClient::initializedOnly,
+				// The notification first: every transport writes what it was handed in order (stdio and
+				// WebSocket queue it on one outbound stream, in-memory delivers it in order, Streamable
+				// HTTP completes once the server has accepted the POST), so answers sent after this
+				// completes reach the agent after session/cancel.
+				() -> session.sendNotification(AcpSchema.METHOD_SESSION_CANCEL, notification)
+					.doOnTerminate(() -> answerPendingPermissions(notification.sessionId())));
+	}
+
+	/**
+	 * ACP v1, prompt turn, Cancellation: "The Client MUST respond to all pending
+	 * session/request_permission requests with the cancelled outcome."
+	 */
+	private void answerPendingPermissions(String sessionId) {
+		if (session instanceof AcpClientSession clientSession) {
+			int answered = clientSession.cancelPermissionRequests(sessionId);
+			if (answered > 0) {
+				logger.debug("Answered {} pending permission request(s) of session {} with cancelled", answered,
+						sessionId);
 			}
-			return session.sendNotification(AcpSchema.METHOD_SESSION_CANCEL, notification);
-		});
+		}
 	}
 
 	// --------------------------
