@@ -10,6 +10,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
@@ -1376,8 +1377,9 @@ public interface AcpAgent {
 		public AsyncAgentBuilder promptHandler(PromptHandler handler) {
 			Assert.notNull(handler, "Handler must not be null");
 			return request(AcpSchema.METHOD_SESSION_PROMPT, new TypeRef<AcpSchema.PromptRequest>() {
-			}, (request, agent) -> handler.handle(request, new DefaultPromptContext(agent, request.sessionId(),
-					AcpCaller.fromMeta(request.meta()).orElse(null))));
+			}, (request, agent) -> Mono.deferContextual(ctx -> HandlerFailures.invoke(() -> handler.handle(request,
+					new DefaultPromptContext(agent, request.sessionId(), AcpCaller.fromMeta(request.meta()).orElse(null),
+							AcpIdentityContext.read(ctx).orElse(null))))));
 		}
 
 		/**
@@ -1629,7 +1631,7 @@ public interface AcpAgent {
 				throw new IllegalStateException("An agent needs a prompt handler: call promptHandler(..) before build()");
 			}
 			return new DefaultAcpAsyncAgent(transport, requestTimeouts, promptTimeouts,
-					handlers.withDefaults(agentInfo));
+					handlers.withDefaults(agentInfo), identity());
 		}
 
 	}
@@ -2015,8 +2017,7 @@ public interface AcpAgent {
 		 */
 		public SyncAgentBuilder cancelHandler(SyncCancelHandler handler) {
 			Assert.notNull(handler, "Handler must not be null");
-			asyncBuilder.cancelHandler(notification -> Mono.<Void>fromRunnable(HandlerFailures.guard(() -> handler.handle(notification)))
-				.subscribeOn(this.handlerScheduler));
+			asyncBuilder.cancelHandler(notification -> runOnSyncHandlerThread(() -> handler.handle(notification)));
 			return this;
 		}
 
@@ -2120,12 +2121,17 @@ public interface AcpAgent {
 		 */
 		@Override
 		<T> Mono<T> onSyncHandlerThread(Callable<T> handler) {
-			return Mono.fromCallable(HandlerFailures.guard(handler)).subscribeOn(this.handlerScheduler);
+			return Mono.deferContextual(ctx -> Mono
+				.fromCallable(HandlerFailures.guard(() -> asyncBuilder.identity().call(ctx, handler)))
+				.subscribeOn(this.handlerScheduler));
 		}
 
 		@Override
 		Mono<Void> runOnSyncHandlerThread(Runnable handler) {
-			return Mono.<Void>fromRunnable(HandlerFailures.guard(handler)).subscribeOn(this.handlerScheduler);
+			return onSyncHandlerThread(() -> {
+				handler.run();
+				return null;
+			}).then();
 		}
 
 	}

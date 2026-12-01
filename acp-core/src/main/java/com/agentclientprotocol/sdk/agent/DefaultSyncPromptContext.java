@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.concurrent.CancellationException;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.util.Assert;
@@ -87,6 +88,11 @@ class DefaultSyncPromptContext implements SyncPromptContext {
 	@Override
 	public @Nullable AcpCaller getCaller() {
 		return asyncContext.getCaller();
+	}
+
+	@Override
+	public @Nullable AcpIdentity getIdentity() {
+		return asyncContext.getIdentity();
 	}
 
 	@Override

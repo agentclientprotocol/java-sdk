@@ -31,7 +31,8 @@ class PromptContextLayersTest {
 
 	private static final Set<String> PROTOCOL_CALLS = Set.of("readTextFile", "writeTextFile", "requestPermission",
 			"createTerminal", "getTerminalOutput", "releaseTerminal", "waitForTerminalExit", "killTerminal",
-			"createElicitation", "completeElicitation", "sendExtRequest", "sendExtNotification");
+			"createElicitation", "completeElicitation", "sendExtRequest", "sendExtNotification",
+			"requestPermissionAttributed", "createElicitationAttributed");
 
 	private static Set<String> methods(Class<?> type) {
 		return Arrays.stream(type.getMethods()).map(Method::getName).collect(Collectors.toSet());

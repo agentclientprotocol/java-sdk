@@ -5,6 +5,9 @@
 package com.agentclientprotocol.sdk.agent;
 
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.ExtensionMethods;
@@ -13,13 +16,75 @@ import com.agentclientprotocol.sdk.util.Assert;
 /**
  * The setters of {@link AcpAgent.AsyncAgentBuilder} that take an {@link AgentAwareHandler}: one
  * overload of each typed request setter but {@code promptHandler}, and of each extension handler
- * setter, registering a handler that also receives the agent. Kept apart from the builder only to keep that class small; it is part of the
- * builder's API.
+ * setter, registering a handler that also receives the agent; and the identity settings
+ * ({@code identityScope}, {@code sessionAccess}, {@code sessionOwners}). Kept apart from the builder
+ * only to keep that class small; it is part of the builder's API.
  */
 abstract class AsyncAgentAwareSetters<B> {
 
+	/** The framework scope, the session check and the owners record the agent is built with. */
+	private IdentitySettings identity = IdentitySettings.DEFAULTS;
+
 	/** Only {@link AcpAgent.AsyncAgentBuilder} extends this class. */
 	AsyncAgentAwareSetters() {
+	}
+
+	/** The identity settings set so far. */
+	IdentitySettings identity() {
+		return this.identity;
+	}
+
+	@SuppressWarnings("unchecked")
+	private B self() {
+		return (B) this;
+	}
+
+	/**
+	 * Sets the framework adapter that puts the user a message is for into the framework's
+	 * security context while a handler runs: each handler's {@code Mono} is subscribed with
+	 * {@link AcpIdentityScope#contextWith} applied, so reactive security (Spring's
+	 * {@code ReactiveSecurityContextHolder}) sees the user. The framework integrations set it
+	 * when the framework's security is present. Default: none; the identity is still in the
+	 * handler's Reactor context ({@link com.agentclientprotocol.sdk.identity.AcpIdentityContext}) and the prompt context
+	 * ({@link PromptContext#getIdentity()}).
+	 * @param scope the scope
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code scope} is null
+	 */
+	public B identityScope(AcpIdentityScope scope) {
+		Assert.notNull(scope, "The identity scope must not be null");
+		this.identity = this.identity.withScope(scope);
+		return self();
+	}
+
+	/**
+	 * Sets who may act on a session: the check runs before every session-scoped request and
+	 * {@code session/cancel}, with the owner recorded when the session was created. A denied
+	 * request is answered {@code -32002} (Resource not found) and a denied cancel is dropped
+	 * (see {@link AcpSessionAccess}). Default: the check of the owners record
+	 * ({@link AcpSessionOwners#AcpSessionOwners()} checks {@link AcpSessionAccess#ownerOnly()}).
+	 * @param access the check
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code access} is null
+	 */
+	public B sessionAccess(AcpSessionAccess access) {
+		Assert.notNull(access, "The session access check must not be null");
+		this.identity = this.identity.withSessionAccess(access);
+		return self();
+	}
+
+	/**
+	 * Sets where the owner of each session the agent creates is recorded. Give the agents a
+	 * factory creates for its connections one record, so a session created on one connection is
+	 * owned on the others. Default: a record of the agent's own.
+	 * @param owners the record
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code owners} is null
+	 */
+	public B sessionOwners(AcpSessionOwners owners) {
+		Assert.notNull(owners, "The session owners must not be null");
+		this.identity = this.identity.withSessionOwners(owners);
+		return self();
 	}
 
 	/** Registers the handler of one request method, as the typed setters do. */

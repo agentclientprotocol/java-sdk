@@ -6,6 +6,7 @@ package com.agentclientprotocol.sdk.agent;
 
 import java.util.Map;
 
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
@@ -50,12 +51,22 @@ final class DefaultSessionClient implements SessionClient {
 
 	@Override
 	public Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request) {
+		return agent.requestPermission(withTurnCaller(request));
+	}
+
+	@Override
+	public Mono<Attributed<AcpSchema.RequestPermissionResponse>> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return agent.requestPermissionAttributed(withTurnCaller(request));
+	}
+
+	private AcpSchema.RequestPermissionRequest withTurnCaller(AcpSchema.RequestPermissionRequest request) {
 		AcpCaller turnCaller = callerToAdd(request.meta());
 		if (turnCaller == null) {
-			return agent.requestPermission(request);
+			return request;
 		}
-		return agent.requestPermission(new AcpSchema.RequestPermissionRequest(request.sessionId(), request.toolCall(),
-				request.options(), turnCaller.addToMeta(request.meta())));
+		return new AcpSchema.RequestPermissionRequest(request.sessionId(), request.toolCall(), request.options(),
+				turnCaller.addToMeta(request.meta()));
 	}
 
 	@Override
@@ -85,13 +96,23 @@ final class DefaultSessionClient implements SessionClient {
 
 	@Override
 	public Mono<AcpSchema.CreateElicitationResponse> createElicitation(AcpSchema.CreateElicitationRequest request) {
+		return agent.createElicitation(withTurnCaller(request));
+	}
+
+	@Override
+	public Mono<Attributed<AcpSchema.CreateElicitationResponse>> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		return agent.createElicitationAttributed(withTurnCaller(request));
+	}
+
+	private AcpSchema.CreateElicitationRequest withTurnCaller(AcpSchema.CreateElicitationRequest request) {
 		AcpCaller turnCaller = callerToAdd(request.meta());
 		if (turnCaller == null) {
-			return agent.createElicitation(request);
+			return request;
 		}
-		return agent.createElicitation(new AcpSchema.CreateElicitationRequest(request.sessionId(), request.toolCallId(),
-				request.requestId(), request.message(), request.mode(), request.requestedSchema(),
-				request.elicitationId(), request.url(), turnCaller.addToMeta(request.meta())));
+		return new AcpSchema.CreateElicitationRequest(request.sessionId(), request.toolCallId(), request.requestId(),
+				request.message(), request.mode(), request.requestedSchema(), request.elicitationId(), request.url(),
+				turnCaller.addToMeta(request.meta()));
 	}
 
 	@Override

@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.util.Assert;
 import org.jspecify.annotations.Nullable;
 
@@ -46,11 +47,20 @@ import org.jspecify.annotations.Nullable;
  * unless the agent set one in that request's {@code _meta} itself, so the client can show whose
  * turn asks.
  *
+ * <p><b>Derived from the signed-in user.</b> A client that sends with an
+ * {@link AcpIdentity} (in process, the user of the application request that sends, see
+ * {@code AcpIdentityCapture}; inside an agent's handler, the user of the turn) adds
+ * {@link #of(AcpIdentity) the caller derived from it} to the {@code _meta} of {@code session/new},
+ * {@code session/load}, {@code session/resume}, {@code session/fork} and {@code session/prompt}, and
+ * of a permission or elicitation answer, unless the message names a caller already. That is how the
+ * user reaches a downstream agent and an agentic CLI, which run in other processes the identity
+ * cannot enter: an agent that forwards its turn ({@code AcpForwarder}) passes its turn's caller on.
+ *
  * <p><b>Trust.</b> The caller is what the client declares, trusted exactly as much as the client
- * is. It is not authentication: over HTTP, the user the host authenticated is the connection's
- * {@code java.security.Principal} ({@code AcpAgentTransport.principal()}), a separate value the SDK
- * does not reconcile with this one. In process, the application is the client, and supplying the
- * caller in {@code _meta} is the supported way to tell the agent who acts.
+ * is, derived or not: the wire has no "verified" flag, and an agent never turns a caller into
+ * authentication. What the host's security established is the {@link AcpIdentity} the SDK carries
+ * beside the message (an agent handler's {@code AcpIdentity} or {@code java.security.Principal}
+ * parameter), a separate value the SDK does not reconcile with this one.
  *
  * @param id the caller's id, such as a user name; not blank
  * @param name a display name, or null for none
@@ -99,6 +109,19 @@ public record AcpCaller(String id, @Nullable String name, Map<String, Object> at
 	 */
 	public AcpCaller(String id, @Nullable String name) {
 		this(id, name, Map.of());
+	}
+
+	/**
+	 * Derives the caller of a signed-in user: the identity's subject is the id, and its issuer,
+	 * when it has one, the attribute {@code "issuer"}. Nothing else of the identity (authorities,
+	 * the framework's object) goes on the wire.
+	 * @param identity the user
+	 * @return the caller
+	 */
+	public static AcpCaller of(AcpIdentity identity) {
+		Assert.notNull(identity, "The identity must not be null");
+		String issuer = identity.issuer();
+		return new AcpCaller(identity.subject(), null, (issuer != null) ? Map.of("issuer", issuer) : Map.of());
 	}
 
 	/**

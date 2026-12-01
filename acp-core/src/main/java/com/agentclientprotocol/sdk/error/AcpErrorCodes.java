@@ -17,7 +17,8 @@ import java.util.Map;
  * range {@code -32000..-32099}: {@code -32000} (authentication required) and {@code -32002}
  * (resource not found). The SDK uses no other code in the reserved range, because a peer reads any
  * code there as the meaning ACP gives it, or will give it. Each constant says when the SDK answers
- * with it by itself; the last two it never sends on its own, they are for handlers.
+ * with it by itself; {@code -32000} it never sends on its own, and {@code -32002} only to refuse a
+ * request on a session its sender may not use.
  *
  * @author Mark Pollack
  * @see <a href="https://www.jsonrpc.org/specification#error_object">JSON-RPC Error Object</a>
@@ -90,7 +91,10 @@ public final class AcpErrorCodes {
 
 	/**
 	 * Resource not found ({@code -32002}): a resource the request names, such as a file or a
-	 * session, does not exist. A handler answers with it; the SDK never does by itself.
+	 * session, does not exist. A handler answers with it. The SDK answers with it, data
+	 * {@code {"sessionId": ...}}, a request on a session the agent's
+	 * {@link com.agentclientprotocol.sdk.identity.AcpSessionAccess} check denies its sender, so that
+	 * such a session reads as one that does not exist.
 	 */
 	public static final int RESOURCE_NOT_FOUND = -32002;
 

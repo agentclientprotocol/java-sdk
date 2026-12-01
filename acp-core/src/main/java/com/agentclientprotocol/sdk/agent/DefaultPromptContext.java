@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpError;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
@@ -62,6 +63,9 @@ class DefaultPromptContext implements PromptContext {
 	/** The turn's caller, from the prompt request's {@code _meta}; null when it named none. */
 	private final @Nullable AcpCaller caller;
 
+	/** The turn's identity, from the prompt's transport; null when it carried none. */
+	private final @Nullable AcpIdentity identity;
+
 	private final PromptCancellations.Signal cancellation;
 
 	/** The protocol calls, through the agent. */
@@ -76,11 +80,15 @@ class DefaultPromptContext implements PromptContext {
 	 * @param sessionId The session ID for this prompt invocation
 	 * @param caller the turn's caller, from the prompt request's {@code _meta}, which the
 	 * permission and elicitation requests of the turn carry; null for none
+	 * @param identity the turn's identity, which its transport carried beside the prompt; null for
+	 * none
 	 */
-	DefaultPromptContext(AcpAsyncAgent agent, String sessionId, @Nullable AcpCaller caller) {
+	DefaultPromptContext(AcpAsyncAgent agent, String sessionId, @Nullable AcpCaller caller,
+			@Nullable AcpIdentity identity) {
 		this.agent = agent;
 		this.sessionId = sessionId;
 		this.caller = caller;
+		this.identity = identity;
 		this.client = new DefaultSessionClient(agent, caller);
 		this.cancellation = (agent instanceof DefaultAcpAsyncAgent running) ? running.promptSignal(sessionId)
 				: new PromptCancellations.Signal();
@@ -141,6 +149,11 @@ class DefaultPromptContext implements PromptContext {
 	@Override
 	public @Nullable AcpCaller getCaller() {
 		return caller;
+	}
+
+	@Override
+	public @Nullable AcpIdentity getIdentity() {
+		return identity;
 	}
 
 	@Override

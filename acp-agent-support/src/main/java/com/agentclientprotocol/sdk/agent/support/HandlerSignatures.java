@@ -8,6 +8,8 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,10 +22,12 @@ import com.agentclientprotocol.sdk.agent.support.handler.ReturnValueHandlerCompo
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolverComposite;
+import com.agentclientprotocol.sdk.agent.support.resolver.ExtensionParamsResolver;
 import com.agentclientprotocol.sdk.annotation.AcpAgent;
 import com.agentclientprotocol.sdk.annotation.ConfigId;
 import com.agentclientprotocol.sdk.annotation.ConfigValue;
 import com.agentclientprotocol.sdk.annotation.ExtNotification;
+import com.agentclientprotocol.sdk.annotation.ExtRequest;
 import com.agentclientprotocol.sdk.annotation.SessionId;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.ExtensionMethods;
@@ -129,6 +133,71 @@ final class HandlerSignatures {
 				checkReturnType(handler, annotation, returnType, returnHandlers);
 			}
 		});
+	}
+
+	/**
+	 * The extension method an {@link ExtRequest} or {@link ExtNotification} method
+	 * handles, or null when it has neither annotation.
+	 * @throws IllegalArgumentException if the name does not start with {@code _}, or the
+	 * method has a session parameter; a method with more than one params parameter is
+	 * refused when the agent is built, once every resolver is known
+	 */
+	static @Nullable String extensionMethod(Method method) {
+		ExtRequest request = method.getAnnotation(ExtRequest.class);
+		ExtNotification notification = method.getAnnotation(ExtNotification.class);
+		String name = (request != null) ? request.value() : (notification != null) ? notification.value() : null;
+		if (name == null) {
+			return null;
+		}
+		ExtensionMethods.requireExtension(name);
+		rejectSessionParameters(method);
+		return name;
+	}
+
+	/**
+	 * Rejects an extension handler's {@code @SessionId}, {@code @ConfigId} or
+	 * {@code @ConfigValue} parameter: an extension method has no session, and the
+	 * parameter would otherwise be taken for the params.
+	 */
+	private static void rejectSessionParameters(Method method) {
+		for (java.lang.reflect.Parameter parameter : method.getParameters()) {
+			List.of(SessionId.class, ConfigId.class, ConfigValue.class)
+				.stream()
+				.filter(parameter::isAnnotationPresent)
+				.findFirst()
+				.ifPresent(annotation -> {
+					throw new IllegalArgumentException("Extension handler " + method.getDeclaringClass().getName() + "." + method.getName() + " has a @"
+							+ annotation.getSimpleName() + " parameter, but an extension method has no session;"
+							+ " read what it needs from its params instead");
+				});
+		}
+	}
+
+
+	/**
+	 * The params type of each extension method: its parameter the resolver chain gives to
+	 * {@link ExtensionParamsResolver}, or {@code Object}, the raw JSON value, when it has none.
+	 * @throws IllegalStateException if an extension method has more than one such parameter
+	 */
+	static Map<String, Type> extensionParams(Map<String, AcpHandlerMethod> handlers,
+			ArgumentResolverComposite resolvers) {
+		Map<String, Type> params = new HashMap<>();
+		handlers.forEach((name, handler) -> {
+			if (!ExtensionMethods.isExtension(name)) {
+				return;
+			}
+			List<AcpMethodParameter> taken = Arrays.stream(handler.getParameters())
+				.filter(parameter -> resolvers.getResolver(parameter) instanceof ExtensionParamsResolver)
+				.toList();
+			if (taken.size() > 1) {
+				throw new IllegalStateException("Extension handler " + handler.getMethod().getDeclaringClass().getName() + "." + handler.getMethod().getName()
+						+ " must take at most one parameter, which receives the params of " + name
+						+ ", besides parameters a resolver supplies (NegotiatedCapabilities, AcpSyncAgent,"
+						+ " AcpAsyncAgent, AcpCaller, AcpIdentity, Principal or a custom resolver's type)");
+			}
+			params.put(name, taken.isEmpty() ? Object.class : taken.get(0).getGenericType());
+		});
+		return Map.copyOf(params);
 	}
 
 	/**

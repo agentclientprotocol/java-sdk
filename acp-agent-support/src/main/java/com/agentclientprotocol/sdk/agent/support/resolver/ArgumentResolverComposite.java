@@ -105,7 +105,13 @@ public class ArgumentResolverComposite implements ArgumentResolver {
 		return resolver.resolveArgument(parameter, context);
 	}
 
-	private @Nullable ArgumentResolver getResolver(AcpMethodParameter parameter) {
+	/**
+	 * Returns the resolver that supplies {@code parameter}: the first that supports it. The answer
+	 * is kept.
+	 * @param parameter the handler method parameter
+	 * @return the resolver, or null when none supports the parameter
+	 */
+	public @Nullable ArgumentResolver getResolver(AcpMethodParameter parameter) {
 		// The first resolver that supports the parameter; a miss is cached too
 		return resolverCache
 			.computeIfAbsent(parameter, p -> resolvers.stream().filter(r -> r.supportsParameter(p)).findFirst())

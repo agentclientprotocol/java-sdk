@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent;
 
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import reactor.core.publisher.Mono;
@@ -78,6 +79,32 @@ public interface SessionClient {
 	 * outcome when the client cancelled the prompt turn
 	 */
 	Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request);
+
+	/**
+	 * Asks the client to let the user approve a tool call, as {@link #requestPermission} does (with the
+	 * turn's caller added), and
+	 * emits the answer with who gave it: in process, the user whose application request completed
+	 * the client's answer ({@code AcpReply}), who may be someone other than the user of the turn
+	 * that asked. The interface's default attributes the answer to no one.
+	 * @param request the session, the tool call and the permission options
+	 * @return a {@code Mono} emitting the user's choice and who made it
+	 */
+	default Mono<Attributed<AcpSchema.RequestPermissionResponse>> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return requestPermission(request).map(response -> new Attributed<>(response, null));
+	}
+
+	/**
+	 * Asks the client to collect input from the user, as {@link #createElicitation} does, and emits
+	 * the answer with who gave it, as {@link #requestPermissionAttributed} does. The interface's
+	 * default attributes the answer to no one.
+	 * @param request the elicitation
+	 * @return a {@code Mono} emitting the user's answer and who gave it
+	 */
+	default Mono<Attributed<AcpSchema.CreateElicitationResponse>> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		return createElicitation(request).map(response -> new Attributed<>(response, null));
+	}
 
 	/**
 	 * Asks the client to start a command in a new terminal ({@code terminal/create}). The client

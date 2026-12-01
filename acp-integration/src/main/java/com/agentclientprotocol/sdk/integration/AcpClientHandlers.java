@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import com.agentclientprotocol.sdk.util.HandlerContexts;
 import com.agentclientprotocol.sdk.util.HandlerFailures;
 import com.agentclientprotocol.sdk.util.PlatformThreads;
 import com.agentclientprotocol.sdk.util.VirtualThreads;
@@ -87,9 +88,9 @@ public record AcpClientHandlers(List<AcpSessionUpdateHandler> sessionUpdateHandl
 		}
 		AcpPermissionHandler permission = this.permissionHandler;
 		if (permission != null) {
-			spec.requestPermissionHandler(request -> Mono
-				.fromCallable(HandlerFailures.guard(() -> permission.onPermissionRequest(request)))
-				.subscribeOn(Threads.HANDLERS));
+			// With the request's context held, so an AcpReply the handler awaits records its answerer.
+			spec.requestPermissionHandler(
+					request -> HandlerContexts.onScheduler(Threads.HANDLERS, () -> permission.onPermissionRequest(request)));
 		}
 		spec.defaultRequestPermissionHandler(request -> Mono.just(refuse(request)));
 	}

@@ -18,11 +18,13 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.AcpSchema.JSONRPCMessage;
@@ -54,12 +56,15 @@ import static com.agentclientprotocol.sdk.http.server.StreamableHttpRouting.HEAD
  * stream of the connection or of a session. DELETE: 202, or 400/404 as for POST. Any method:
  * 403 for a foreign {@code Origin}; 405 for another method.
  *
- * <p>Principal. A connection is bound to the principal of the request that opened it, the
- * {@code initialize} POST or the WebSocket handshake, and its agent's transport returns that
- * principal. A later request naming the connection whose principal differs (by
- * {@link Principal#getName()}; an unauthenticated request and an authenticated one differ too) is
- * refused with 403 before anything is done for it: a POST is not delivered, a GET opens no stream
- * and a DELETE closes nothing.
+ * <p>Identity. Each request's principal, as the host's security authenticated it, is mapped to an
+ * {@link AcpIdentity} (by default {@link AcpIdentity#of(Principal)}; a framework adapter maps its
+ * own object, with its authorities and issuer). A connection is bound to the identity of the request
+ * that opened it, the {@code initialize} POST or the WebSocket handshake. A later request naming the
+ * connection whose identity differs (by issuer and subject; an unauthenticated request and an
+ * authenticated one differ too) is refused with 403 before anything is done for it: a POST is not
+ * delivered, a GET opens no stream and a DELETE closes nothing. The message of a POST goes to the
+ * agent with that POST's own identity, so its authorities are the ones of the request that
+ * delivered it; every frame of a WebSocket goes with the handshake's.
  *
  * @author Kaiser Dandangi
  * @author Mark Pollack
@@ -87,6 +92,9 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 
 	private final StreamableHttpRouting routing;
 
+	/** Maps a request's authenticated principal to the identity the agent sees. */
+	private final Function<Principal, @Nullable AcpIdentity> identities;
+
 	private final ConcurrentMap<String, StreamableHttpConnection> connections = new ConcurrentHashMap<>();
 
 	private final ConcurrentMap<String, WebSocketConnection> webSocketConnections = new ConcurrentHashMap<>();
@@ -106,6 +114,13 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 
 	DefaultAcpHttpEndpoint(AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
 			StreamableHttpAcpAgentTransportOptions options) {
+		this(jsonMapper, agentFactory, options, AcpIdentity::of);
+	}
+
+	DefaultAcpHttpEndpoint(AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
+			StreamableHttpAcpAgentTransportOptions options, Function<Principal, @Nullable AcpIdentity> identities) {
+		Assert.notNull(identities, "The identities can not be null");
+		this.identities = identities;
 		Assert.notNull(jsonMapper, "The JsonMapper can not be null");
 		Assert.notNull(agentFactory, "The agentFactory can not be null");
 		Assert.notNull(options, "The options can not be null");
@@ -230,7 +245,7 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 		}
 		StreamableHttpConnection connection = requireConnection(exchange);
 		try {
-			connection.acceptClientPost(message, header(exchange, HEADER_SESSION_ID));
+			connection.acceptClientPost(message, header(exchange, HEADER_SESSION_ID), identityOf(exchange));
 		}
 		catch (UnknownSessionException e) {
 			throw new Rejection(text(404, e.getMessage()));
@@ -301,7 +316,7 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 
 	/**
 	 * The connection the request's connection header names: refused with 400 when the header is
-	 * missing, 404 when there is no such connection, and 403 when the request's principal is not
+	 * missing, 404 when there is no such connection, and 403 when the request's identity is not
 	 * the one the connection is bound to.
 	 */
 	private StreamableHttpConnection requireConnection(AcpHttpExchange exchange) throws Rejection {
@@ -313,21 +328,19 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 		if (connection == null) {
 			throw new Rejection(new AcpHttpReply.Empty(404, Map.of()));
 		}
-		if (!samePrincipal(connection.principal(), exchange.principal())) {
-			throw new Rejection(text(403, "Principal does not match the connection's"));
+		if (!Objects.equals(connection.identity(), identityOf(exchange))) {
+			throw new Rejection(text(403, "The request's user does not match the connection's"));
 		}
 		return connection;
 	}
 
 	/**
-	 * Whether a request's principal is the user a connection is bound to: both absent, or both
-	 * present with the same name.
+	 * The identity of a request: its authenticated principal, mapped; null for an unauthenticated
+	 * request.
 	 */
-	static boolean samePrincipal(@Nullable Principal bound, @Nullable Principal request) {
-		if (bound == null || request == null) {
-			return bound == null && request == null;
-		}
-		return Objects.equals(bound.getName(), request.getName());
+	private @Nullable AcpIdentity identityOf(AcpHttpExchange exchange) {
+		Principal principal = exchange.principal();
+		return (principal != null) ? this.identities.apply(principal) : null;
 	}
 
 	private Mono<AcpHttpReply> initialize(AcpHttpExchange exchange, AcpSchema.JSONRPCRequest request) {
@@ -337,7 +350,7 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 		if (closing.get()) {
 			return Mono.just(shuttingDown());
 		}
-		StreamableHttpConnection connection = createConnection(exchange.principal());
+		StreamableHttpConnection connection = createConnection(identityOf(exchange));
 		InitializeAttempt attempt = new InitializeAttempt(connection);
 		initializing.put(connection, attempt::refuse);
 		if (closing.get()) {
@@ -411,8 +424,8 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 
 	}
 
-	private StreamableHttpConnection createConnection(@Nullable Principal principal) {
-		return new StreamableHttpConnection(new ConnectionBinding(UUID.randomUUID().toString(), principal), jsonMapper,
+	private StreamableHttpConnection createConnection(@Nullable AcpIdentity identity) {
+		return new StreamableHttpConnection(new ConnectionBinding(UUID.randomUUID().toString(), identity), jsonMapper,
 				agentFactory, routing, options,
 				new StreamableHttpConnection.Owner(connection -> connections.remove(connection.id(), connection),
 						this::reportException));
@@ -428,7 +441,7 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 		if (closing.get()) {
 			return new AcpWsHandshake.Refused(shuttingDown());
 		}
-		return new Acceptance(UUID.randomUUID().toString(), handshake.principal());
+		return new Acceptance(UUID.randomUUID().toString(), identityOf(handshake));
 	}
 
 	/** An accepted upgrade; the connection exists from {@link #open} on. */
@@ -436,14 +449,14 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 
 		private final String connectionId;
 
-		/** The handshake's principal, which the connection is bound to. */
-		private final @Nullable Principal principal;
+		/** The handshake's identity, which the connection is bound to and every frame carries. */
+		private final @Nullable AcpIdentity identity;
 
 		private final AtomicBoolean opened = new AtomicBoolean(false);
 
-		Acceptance(String connectionId, @Nullable Principal principal) {
+		Acceptance(String connectionId, @Nullable AcpIdentity identity) {
 			this.connectionId = connectionId;
-			this.principal = principal;
+			this.identity = identity;
 		}
 
 		@Override
@@ -467,7 +480,7 @@ final class DefaultAcpHttpEndpoint implements AcpHttpEndpoint {
 			if (!opened.compareAndSet(false, true)) {
 				throw new IllegalStateException("Already opened");
 			}
-			WebSocketConnection connection = new WebSocketConnection(new ConnectionBinding(connectionId, principal),
+			WebSocketConnection connection = new WebSocketConnection(new ConnectionBinding(connectionId, identity),
 					jsonMapper, options, outbound,
 					new WebSocketConnection.Owner(closed -> webSocketConnections.remove(closed.id(), closed),
 							DefaultAcpHttpEndpoint.this::reportException),

@@ -9,6 +9,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.json.TypeRef;
@@ -69,6 +71,13 @@ import reactor.core.publisher.Sinks;
  * delivery in progress. The sessions hand handler work to their own schedulers, so a sending
  * thread is not held for a handler's duration.
  *
+ * <p><b>Who sends.</b> Each message the client sends goes with the {@link AcpIdentity} of its
+ * call ({@link com.agentclientprotocol.sdk.identity.AcpIdentityContext}): the user the client
+ * captured from the application's security context when it sent, or the one who answered a
+ * permission request. The agent handles the message with that identity, so handlers see the user of
+ * the application request that sent it, though one connection serves every user of the
+ * application. The identity is the sender's object, as the messages are; it is never serialized.
+ *
  * <p><b>One connection.</b> Each pair carries one connection: a second connect or start fails
  * with {@link IllegalStateException}, so use a new pair for every client and agent.
  *
@@ -101,7 +110,8 @@ public final class InMemoryTransportPair {
 
 	private final AcpJsonMapper jsonMapper;
 
-	private final InMemoryChannel<JSONRPCMessage> clientToAgent = new InMemoryChannel<>();
+	/** What the client sends, each message with the identity it was sent with. */
+	private final InMemoryChannel<Inbound> clientToAgent = new InMemoryChannel<>();
 
 	private final InMemoryChannel<JSONRPCMessage> agentToClient = new InMemoryChannel<>();
 
@@ -180,9 +190,16 @@ public final class InMemoryTransportPair {
 		this.ended.tryEmitEmpty();
 	}
 
-	private static Mono<Void> send(InMemoryChannel<JSONRPCMessage> channel, JSONRPCMessage message) {
+	private static <T> Mono<Void> send(InMemoryChannel<T> channel, T message) {
 		return Mono.defer(() -> channel.send(message) ? Mono.empty()
 				: Mono.error(new AcpConnectionException(CONNECTION_ENDED)));
+	}
+
+	/**
+	 * A message from the client and the identity it was sent with: the private envelope the
+	 * identity travels in, beside the message, never inside it.
+	 */
+	private record Inbound(JSONRPCMessage message, @Nullable AcpIdentity identity) {
 	}
 
 	private static void logError(Throwable error) {
@@ -228,7 +245,9 @@ public final class InMemoryTransportPair {
 		 */
 		@Override
 		public Mono<Void> sendMessage(JSONRPCMessage message) {
-			return send(clientToAgent, message);
+			// The identity of the call, read when the send is subscribed, on the sending chain.
+			return Mono.deferContextual(
+					ctx -> send(clientToAgent, new Inbound(message, AcpIdentityContext.read(ctx).orElse(null))));
 		}
 
 		@Override
@@ -286,12 +305,15 @@ public final class InMemoryTransportPair {
 				}
 				this.handler = handler;
 				clientToAgent.asFlux()
-					.doOnNext(this::recordAnswer)
+					.doOnNext(inbound -> recordAnswer(inbound.message()))
 					// Every message the client sent has been handed on: no answer can come now.
 					.doOnComplete(this::clientInputEnded)
-					.flatMap(message -> Mono.just(message)
+					.flatMap(inbound -> Mono.just(inbound.message())
 						.transform(handler)
 						.flatMap(response -> send(agentToClient, response))
+						// Each message is handled with its own sender's identity, whichever
+						// sender's thread delivers it.
+						.contextWrite(AcpIdentityContext.with(inbound.identity()))
 						// One message's failure (an answer after the end, for one) must not end
 						// the subscription for the rest.
 						.onErrorResume(error -> {

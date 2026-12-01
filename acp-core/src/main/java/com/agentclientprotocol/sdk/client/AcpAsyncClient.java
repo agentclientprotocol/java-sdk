@@ -7,6 +7,7 @@ package com.agentclientprotocol.sdk.client;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,6 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
 import com.agentclientprotocol.sdk.error.AcpVersionException;
+import com.agentclientprotocol.sdk.identity.AcpIdentityCapture;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.spec.AcpClientTransport;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpClientSession;
@@ -625,6 +628,18 @@ public class AcpAsyncClient {
 	public Mono<AcpSchema.PromptResponse> prompt(AcpSchema.PromptRequest request, CancellationSignal stop) {
 		Assert.notNull(request, "Prompt request must not be null");
 		Assert.notNull(stop, "Cancellation signal must not be null");
+		// Found once, when the call starts: the session/cancel a later stop sends, from whatever
+		// thread, is the prompt's own and goes as the same user.
+		AcpIdentityCapture capture = (session instanceof AcpClientSession clientSession)
+				? clientSession.identityCapture() : null;
+		return Mono.deferContextual(ctx -> AcpIdentityContext.resolve(ctx, capture)
+			.map(Optional::of)
+			.defaultIfEmpty(Optional.empty()))
+			.flatMap(identity -> promptUntilStopped(request, stop)
+				.contextWrite(context -> AcpIdentityContext.put(context, identity.orElse(null))));
+	}
+
+	private Mono<AcpSchema.PromptResponse> promptUntilStopped(AcpSchema.PromptRequest request, CancellationSignal stop) {
 		return Mono.create(sink -> {
 			// The prompt is subscribed first, so its request is handed to the transport before
 			// a session/cancel the signal triggers.
@@ -632,6 +647,7 @@ public class AcpAsyncClient {
 				.subscribe(sink::success, sink::error, () -> sink.success());
 			Disposable cancel = stop.whenCancelled()
 				.then(Mono.defer(() -> cancel(new AcpSchema.CancelNotification(request.sessionId()))))
+				.contextWrite(sink.contextView())
 				.subscribe(v -> {
 				}, error -> logger.debug("No session/cancel sent for session {}: {}", request.sessionId(),
 						error.getMessage()));

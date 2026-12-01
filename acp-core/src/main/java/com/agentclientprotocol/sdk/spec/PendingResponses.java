@@ -137,8 +137,11 @@ final class PendingResponses {
 		this.pending.remove(requestId, sink);
 	}
 
-	/** Completes the request this response answers. */
-	void complete(AcpSchema.JSONRPCResponse response) {
+	/**
+	 * Completes the request this response answers.
+	 * @return whether a waiting request received it
+	 */
+	boolean complete(AcpSchema.JSONRPCResponse response) {
 		logger.debug("Received response for id {}", response.id());
 		AcpSchema.JSONRPCError error = response.error();
 		if (response.id() == null && error != null) {
@@ -147,12 +150,12 @@ final class PendingResponses {
 			logger.warn("The {} reported an error for a message it could not read: {} {}", this.peer, error.code(),
 					AcpErrorCodes.getDescription(error.code()));
 			logger.debug("The {}'s error: {} {}", this.peer, error.message(), error.data());
-			return;
+			return false;
 		}
 		if (response.id() == null) {
 			// A stray response: it names no request, so it answers nothing this side sent.
 			logger.warn("Discarded a response from the {} without an id: it answers no request", this.peer);
-			return;
+			return false;
 		}
 		MonoSink<AcpSchema.JSONRPCResponse> sink = this.pending.remove(response.id());
 		if (sink == null) {
@@ -162,11 +165,11 @@ final class PendingResponses {
 			else {
 				logger.warn("Unexpected response for unknown id {}", response.id());
 			}
+			return false;
 		}
-		else {
-			logger.trace("Completing pending response for id {}", response.id());
-			sink.success(response);
-		}
+		logger.trace("Completing pending response for id {}", response.id());
+		sink.success(response);
+		return true;
 	}
 
 	/**

@@ -4,7 +4,6 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
-import java.security.Principal;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +20,8 @@ import com.agentclientprotocol.sdk.agent.AcpAgent;
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.AcpAsyncAgent;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
@@ -78,34 +79,35 @@ class RemoteAcpConnectionTest {
 	}
 
 	@Test
-	void theAgentsTransportCarriesThePrincipalTheConnectionIsBoundTo() {
-		Principal alice = () -> "alice";
-		AtomicReference<Principal> seen = new AtomicReference<>();
-		AcpAgentFactory recording = AcpAgentFactory.async(transport -> {
-			seen.set(transport.principal());
-			return AcpAgent.async(transport)
-				.initializeHandler(request -> Mono.just(AcpSchema.InitializeResponse.ok()))
-				.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
-				.build();
-		});
-		RemoteAcpConnection connection = new RemoteAcpConnection("c1", jsonMapper, outbound::add, error -> {
-		}, alice);
-
+	void eachInboundMessageIsHandledWithTheIdentityItCameWith() throws Exception {
+		AcpIdentity alice = AcpIdentity.of("alice");
+		AcpIdentity bob = AcpIdentity.of("bob");
+		List<String> seen = new CopyOnWriteArrayList<>();
+		CountDownLatch handled = new CountDownLatch(3);
+		AcpAgentFactory recording = AcpAgentFactory.async(transport -> AcpAgent.async(transport)
+			.initializeHandler(request -> Mono.just(AcpSchema.InitializeResponse.ok()))
+			.newSessionHandler(request -> Mono.deferContextual(ctx -> {
+				seen.add(AcpIdentityContext.read(ctx).map(AcpIdentity::subject).orElse("none"));
+				handled.countDown();
+				return Mono.just(new AcpSchema.NewSessionResponse("s" + seen.size(), null, null));
+			}))
+			.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
+			.build());
+		RemoteAcpConnection connection = new RemoteAcpConnection("c1", jsonMapper, outbound::add);
 		connection.start(recording).block(TIMEOUT);
 
-		assertThat(connection.principal()).isSameAs(alice);
-		assertThat(seen.get()).isSameAs(alice);
+		connection.acceptInbound(newSession("n1"), alice);
+		connection.acceptInbound(newSession("n2"), bob);
+		connection.acceptInbound(newSession("n3"));
+
+		assertThat(handled.await(5, TimeUnit.SECONDS)).isTrue();
+		assertThat(seen).containsExactly("alice", "bob", "none");
 		connection.closeGracefully().block(TIMEOUT);
 	}
 
-	@Test
-	void aConnectionWithoutAPrincipalAndTheLocalTransportsHaveNone() {
-		assertThat(new RemoteAcpConnection("c1", jsonMapper, outbound::add).principal()).isNull();
-		InMemoryTransportPair pair = InMemoryTransportPair.create(jsonMapper);
-		assertThat(pair.agentTransport().principal()).isNull();
-		pair.closeGracefully().block(TIMEOUT);
-		assertThat(new StdioAcpAgentTransport(jsonMapper, new java.io.ByteArrayInputStream(new byte[0]),
-				new java.io.ByteArrayOutputStream()).principal()).isNull();
+	private static JSONRPCRequest newSession(String id) {
+		return new JSONRPCRequest(AcpSchema.JSONRPC_VERSION, id, AcpSchema.METHOD_SESSION_NEW,
+				Map.of("cwd", "/work", "mcpServers", List.of()));
 	}
 
 	@Test

@@ -11,6 +11,13 @@ Core implementation of the Agent Client Protocol for Java. Provides client and a
 | `AcpSchema` | All protocol types (requests, responses, updates) |
 | `StdioAcpClientTransport` | Launches agent as subprocess, communicates over stdin/stdout |
 | `StdioAcpAgentTransport` | Reads from stdin, writes to stdout |
+| `InMemoryTransportPair` | An agent and the application's own client in one JVM |
+| `AcpIdentity` | The signed-in user a message is for, carried beside it inside the JVM, never on the wire |
+| `AcpIdentityCapture` / `AcpIdentityScope` | A framework adapter's two sides: read the user when the client sends; put it into the framework's security context while the agent's handler runs |
+| `AcpSessionAccess` | Who may act on a session (default: its creator) |
+| `AcpReply` | A permission or elicitation answer completed later, by whoever answers, attributed to them |
+| `AcpCaller` | Who a request is for, as the client declares it in `_meta` |
+| `AcpForwarder` | An agent that is the client of another agent forwards its turns, and its user's caller |
 
 ## Installation
 

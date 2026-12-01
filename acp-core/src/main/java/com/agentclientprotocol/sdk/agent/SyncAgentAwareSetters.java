@@ -8,6 +8,9 @@ import java.util.concurrent.Callable;
 import java.util.function.BiConsumer;
 
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.util.Assert;
@@ -18,7 +21,8 @@ import reactor.core.publisher.Mono;
  * The setters of {@link AcpAgent.SyncAgentBuilder} that take a {@link SyncAgentAwareHandler}: one
  * overload of each typed request setter but {@code promptHandler}, and of each extension handler
  * setter, registering a blocking handler that also receives the agent {@code build()} returned. Kept apart from the builder only to keep
- * that class small; it is part of the builder's API.
+ * that class small; it is part of the builder's API. The identity settings are here too, for the
+ * same reason.
  */
 abstract class SyncAgentAwareSetters<B> {
 
@@ -54,6 +58,56 @@ abstract class SyncAgentAwareSetters<B> {
 	@SuppressWarnings("unchecked")
 	private B self() {
 		return (B) this;
+	}
+
+	/**
+	 * Sets the framework adapter that puts the user a message is for into the framework's
+	 * security context while a handler runs: each handler runs inside
+	 * {@link AcpIdentityScope#open}, on its handler thread, so Spring's
+	 * {@code SecurityContextHolder} holds the user and method security on the code the
+	 * handler calls decides on it; the {@code Mono}s it blocks on through the SDK are
+	 * subscribed with {@link AcpIdentityScope#contextWith} applied. The framework integrations set it
+	 * when the framework's security is present. Default: none; the identity is still in the
+	 * handler's Reactor context ({@link com.agentclientprotocol.sdk.identity.AcpIdentityContext}) and the prompt context
+	 * ({@link PromptContext#getIdentity()}).
+	 * @param scope the scope
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code scope} is null
+	 */
+	public B identityScope(AcpIdentityScope scope) {
+		Assert.notNull(scope, "The identity scope must not be null");
+		asyncBuilder().identityScope(scope);
+		return self();
+	}
+
+	/**
+	 * Sets who may act on a session: the check runs before every session-scoped request and
+	 * {@code session/cancel}, with the owner recorded when the session was created. A denied
+	 * request is answered {@code -32002} (Resource not found) and a denied cancel is dropped
+	 * (see {@link AcpSessionAccess}). Default: the check of the owners record
+	 * ({@link AcpSessionOwners#AcpSessionOwners()} checks {@link AcpSessionAccess#ownerOnly()}).
+	 * @param access the check
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code access} is null
+	 */
+	public B sessionAccess(AcpSessionAccess access) {
+		Assert.notNull(access, "The session access check must not be null");
+		asyncBuilder().sessionAccess(access);
+		return self();
+	}
+
+	/**
+	 * Sets where the owner of each session the agent creates is recorded. Give the agents a
+	 * factory creates for its connections one record, so a session created on one connection is
+	 * owned on the others. Default: a record of the agent's own.
+	 * @param owners the record
+	 * @return this builder
+	 * @throws IllegalArgumentException if {@code owners} is null
+	 */
+	public B sessionOwners(AcpSessionOwners owners) {
+		Assert.notNull(owners, "The session owners must not be null");
+		asyncBuilder().sessionOwners(owners);
+		return self();
 	}
 
 	/**

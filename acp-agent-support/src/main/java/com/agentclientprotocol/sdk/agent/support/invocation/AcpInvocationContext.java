@@ -14,14 +14,15 @@ import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.agent.PromptContext;
 import com.agentclientprotocol.sdk.agent.SyncPromptContext;
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
 
 /**
  * What one call of an annotated agent's handler method is about: the ACP method, the request, the
- * session id, the request's caller, the prompt turn's context, and the connection's capabilities,
- * agent and authenticated principal. The
+ * session id, who the request is for (the signed-in user and the declared caller), the prompt
+ * turn's context, and the connection's capabilities and agent. The
  * annotation runtime creates one for each call and passes it to every
  * {@link com.agentclientprotocol.sdk.agent.support.interceptor.AcpInterceptor interceptor},
  * {@link com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver argument resolver} and
@@ -36,10 +37,10 @@ import org.jspecify.annotations.Nullable;
  * present in {@code session/prompt} only. In a context the runtime creates, {@link #getAgent()} is
  * always present and {@link #getCapabilities()} is present once the client has sent
  * {@code initialize}; under {@code AcpAgentSupport.Builder.buildFactory()} they are those of the
- * connection the request arrived on. {@link #getCaller()} is present when the request names one in
- * its {@code _meta}, and {@link #getPrincipal()} when the connection's transport has an
- * authenticated user (over HTTP, when the host's security authenticated the request that opened
- * the connection).
+ * connection the request arrived on. {@link #getIdentity()} (and {@link #getPrincipal()}) is
+ * present when the message came with a signed-in user: in process, the user of the application
+ * request that sent it; over HTTP, the user the host's security authenticated for the request that
+ * delivered it. {@link #getCaller()} is present when the request names one in its {@code _meta}.
  *
  * <p>A context belongs to one call and is used on that call's handler thread; it is not
  * thread-safe. Its {@link Builder} lets a test of a custom resolver, handler or interceptor create
@@ -63,7 +64,7 @@ public final class AcpInvocationContext {
 
 	private final @Nullable AcpSyncAgent agent;
 
-	private final @Nullable Principal principal;
+	private final @Nullable AcpIdentity identity;
 
 	private final Map<String, Object> attributes = new HashMap<>();
 
@@ -75,7 +76,7 @@ public final class AcpInvocationContext {
 		this.syncPromptContext = builder.syncPromptContext;
 		this.capabilities = builder.capabilities;
 		this.agent = builder.agent;
-		this.principal = builder.principal;
+		this.identity = builder.identity;
 	}
 
 	/**
@@ -174,7 +175,7 @@ public final class AcpInvocationContext {
 	 * from an ACP request or notification record's {@code _meta}, and from an extension method's
 	 * params when they are read as a {@code Map} (its {@code "_meta"} entry); params read as another
 	 * type have none here. It is the client's claim, trusted as much as the client; see
-	 * {@link #getPrincipal()} for the user the host authenticated.
+	 * {@link #getIdentity()} for the user the host's security authenticated.
 	 * @return the caller, or empty when the request names none or a malformed one
 	 */
 	public Optional<AcpCaller> getCaller() {
@@ -182,15 +183,26 @@ public final class AcpInvocationContext {
 	}
 
 	/**
-	 * Returns the user the host authenticated for this call's connection
-	 * ({@code AcpAgentTransport.principal()}): over HTTP, the principal of the request that opened the
-	 * connection, which every later request on it shares. It is a separate value from
-	 * {@link #getCaller()}, and the SDK does not reconcile the two.
-	 * @return the principal, or empty over stdio, in process, and for an unauthenticated
-	 * connection
+	 * Returns the signed-in user this message is for, as the transport carried it beside the
+	 * message: in process, the user of the application request that sent it (captured from the
+	 * application's security context); over HTTP, the user the host authenticated for the request
+	 * that delivered it. A framework adapter has also put it into the framework's security context
+	 * for the length of the call. It is a separate value from {@link #getCaller()}, and the SDK does
+	 * not reconcile the two.
+	 * @return the identity, or empty over stdio and for an unauthenticated message
+	 */
+	public Optional<AcpIdentity> getIdentity() {
+		return Optional.ofNullable(identity);
+	}
+
+	/**
+	 * Returns the signed-in user as a {@link Principal}: {@link AcpIdentity#principal()} of
+	 * {@link #getIdentity()}, the framework's own object when it is one (Spring Security's
+	 * {@code Authentication} is).
+	 * @return the principal, or empty when there is no identity
 	 */
 	public Optional<Principal> getPrincipal() {
-		return Optional.ofNullable(principal);
+		return getIdentity().map(AcpIdentity::principal);
 	}
 
 	/**
@@ -274,7 +286,7 @@ public final class AcpInvocationContext {
 
 		private @Nullable AcpSyncAgent agent;
 
-		private @Nullable Principal principal;
+		private @Nullable AcpIdentity identity;
 
 		/**
 		 * Sets the ACP method; required.
@@ -347,12 +359,12 @@ public final class AcpInvocationContext {
 		}
 
 		/**
-		 * Sets the user the host authenticated for the connection.
-		 * @param principal the principal, or null for none
+		 * Sets the signed-in user the message is for.
+		 * @param identity the identity, or null for none
 		 * @return this builder
 		 */
-		public Builder principal(@Nullable Principal principal) {
-			this.principal = principal;
+		public Builder identity(@Nullable AcpIdentity identity) {
+			this.identity = identity;
 			return this;
 		}
 

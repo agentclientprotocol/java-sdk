@@ -6,11 +6,14 @@ package com.agentclientprotocol.sdk.spec;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.util.AcpSchedulers;
 import org.jspecify.annotations.Nullable;
@@ -54,6 +57,16 @@ final class OutboundMessages {
 
 	private final AtomicLong requestCounter = new AtomicLong(0);
 
+	/**
+	 * Who sent each response that arrived with an identity, until its request reads it: an
+	 * in-process peer's answer carries the identity of the user who gave it.
+	 */
+	private final ConcurrentHashMap<Object, AcpIdentity> answerers = new ConcurrentHashMap<>();
+
+	/** A response as it arrived, with the identity its transport carried beside it. */
+	private record Received(AcpSchema.JSONRPCResponse response, @Nullable AcpIdentity from) {
+	}
+
 	OutboundMessages(AcpTransport transport, Duration requestTimeout, Supplier<@Nullable Throwable> transportFailure,
 			Function<Throwable, RuntimeException> unavailable, String peer) {
 		this(transport, requestTimeout, transportFailure, unavailable, peer, ResponseOrder.IMMEDIATE);
@@ -84,7 +97,25 @@ final class OutboundMessages {
 	 * the transport fails. Otherwise as {@link #sendRequest(String, Object, TypeRef)}.
 	 */
 	<T> Mono<T> sendRequest(String method, Object params, TypeRef<T> typeRef, @Nullable Duration timeout) {
-		Mono<AcpSchema.JSONRPCResponse> response = Mono.deferContextual(ctx -> {
+		return send(method, params, timeout)
+			.handle((answer, resultSink) -> deliver(method, answer.response(), typeRef, resultSink));
+	}
+
+	/**
+	 * Sends a request as {@link #sendRequest(String, Object, TypeRef, Duration)} does, and emits its
+	 * result with the identity the peer's transport carried beside the response: in process, the
+	 * user who answered.
+	 */
+	<T> Mono<Attributed<T>> sendRequestAttributed(String method, Object params, TypeRef<T> typeRef,
+			@Nullable Duration timeout) {
+		return send(method, params, timeout).flatMap(answer -> Mono.just(answer.response())
+			.<T>handle((response, resultSink) -> deliver(method, response, typeRef, resultSink))
+			.map(value -> new Attributed<>(value, answer.from())));
+	}
+
+	/** Sends a request and emits its response as it arrived, within {@code timeout}. */
+	private Mono<Received> send(String method, Object params, @Nullable Duration timeout) {
+		Mono<Received> response = Mono.deferContextual(ctx -> {
 			// One id per subscription: a resubscribed request (a retry) is a new request.
 			String requestId = this.idPrefix + "-" + this.requestCounter.getAndIncrement();
 			long sentAt = this.responseOrder.position();
@@ -123,10 +154,11 @@ final class OutboundMessages {
 				gracefulCancel.dispose();
 				answered.run();
 			})
+				.map(answer -> new Received(answer, this.answerers.remove(requestId)))
+				.doFinally(signal -> this.answerers.remove(requestId))
 				.flatMap(answer -> this.responseOrder.after(sentAt, answer));
 		});
-		return withTimeout(response, timeout)
-			.handle((answer, resultSink) -> deliver(method, answer, typeRef, resultSink));
+		return withTimeout(response, timeout);
 	}
 
 	private static <R> Mono<R> withTimeout(Mono<R> response, @Nullable Duration timeout) {
@@ -189,7 +221,23 @@ final class OutboundMessages {
 
 	/** Completes the request this response answers. */
 	void complete(AcpSchema.JSONRPCResponse response) {
-		this.pendingResponses.complete(response);
+		complete(response, null);
+	}
+
+	/**
+	 * Completes the request this response answers, recording {@code from}, the identity the
+	 * transport carried beside the response, for {@link #sendRequestAttributed}.
+	 */
+	void complete(AcpSchema.JSONRPCResponse response, @Nullable AcpIdentity from) {
+		Object id = response.id();
+		if (from == null || id == null) {
+			this.pendingResponses.complete(response);
+			return;
+		}
+		this.answerers.put(id, from);
+		if (!this.pendingResponses.complete(response)) {
+			this.answerers.remove(id, from);
+		}
 	}
 
 	/** Fails every request still waiting for a response. */

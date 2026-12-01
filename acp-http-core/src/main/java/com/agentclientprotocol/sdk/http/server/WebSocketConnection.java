@@ -16,6 +16,7 @@ import java.util.function.LongSupplier;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.transport.RemoteAcpConnection;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
@@ -67,6 +68,9 @@ final class WebSocketConnection implements AcpWsHandler {
 
 	private final RemoteAcpConnection remoteConnection;
 
+	/** The user of the handshake, whose every frame is; null for an unauthenticated socket. */
+	private final @Nullable AcpIdentity identity;
+
 	private final AtomicBoolean initialized = new AtomicBoolean(false);
 
 	private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -116,8 +120,8 @@ final class WebSocketConnection implements AcpWsHandler {
 	}
 
 	/**
-	 * Creates a connection bound to the principal of its handshake, which the agent's transport
-	 * returns; every frame on the socket is that user's.
+	 * Creates a connection bound to the user of its handshake; every frame on the socket is that
+	 * user's, and the agent handles it with that identity.
 	 * @param binding the connection's id and the handshake's authenticated user
 	 */
 	WebSocketConnection(ConnectionBinding binding, AcpJsonMapper jsonMapper,
@@ -131,8 +135,8 @@ final class WebSocketConnection implements AcpWsHandler {
 		this.timer = timing.timer();
 		this.clock = timing.clock();
 		this.lastActivity = clock.getAsLong();
-		this.remoteConnection = new RemoteAcpConnection(id, jsonMapper, this::sendToClient, owner.exceptionHandler(),
-				binding.principal());
+		this.remoteConnection = new RemoteAcpConnection(id, jsonMapper, this::sendToClient, owner.exceptionHandler());
+		this.identity = binding.identity();
 	}
 
 	String id() {
@@ -271,7 +275,7 @@ final class WebSocketConnection implements AcpWsHandler {
 			return;
 		}
 		try {
-			remoteConnection.acceptInbound(message);
+			remoteConnection.acceptInbound(message, identity);
 		}
 		catch (AcpConnectionException e) {
 			logger.debug("ACP WebSocket connection {} dropped a message while closing: {}", id, e.getMessage());

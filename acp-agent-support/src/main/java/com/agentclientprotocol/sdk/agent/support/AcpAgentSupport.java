@@ -38,6 +38,7 @@ import com.agentclientprotocol.sdk.agent.support.interceptor.InterceptorChain;
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpInvocationContext;
 import com.agentclientprotocol.sdk.agent.support.invocation.AcpMethodParameter;
 import com.agentclientprotocol.sdk.agent.support.resolver.AcpCallerResolver;
+import com.agentclientprotocol.sdk.agent.support.resolver.AcpIdentityResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.AgentResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolverComposite;
@@ -55,6 +56,7 @@ import com.agentclientprotocol.sdk.agent.support.resolver.ListProvidersRequestRe
 import com.agentclientprotocol.sdk.agent.support.resolver.ListSessionsRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.LoadSessionRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.LogoutRequestResolver;
+import com.agentclientprotocol.sdk.agent.support.resolver.NativeIdentityResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.NewSessionRequestResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.PromptContextResolver;
 import com.agentclientprotocol.sdk.agent.support.resolver.PrincipalResolver;
@@ -88,6 +90,10 @@ import com.agentclientprotocol.sdk.annotation.SessionId;
 import com.agentclientprotocol.sdk.annotation.SetSessionMode;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
 import com.agentclientprotocol.sdk.error.AcpProtocolException;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
@@ -170,14 +176,20 @@ import org.slf4j.LoggerFactory;
  * connection the request arrived on.
  *
  * <h2>Who is calling</h2>
- * <p>Two parameters say who a call is for, and the SDK does not merge them. A
- * {@code java.security.Principal} parameter receives the user the host authenticated for the
- * connection (over HTTP, the principal of the request that opened it; null over stdio and in
- * process). An {@link com.agentclientprotocol.sdk.spec.AcpCaller AcpCaller} parameter receives the
- * person the client declares in the request's {@code _meta}, per request (null when it names none),
- * trusted as much as the client is; in process, the application is the client, and this is how it
- * tells the agent which of its users acts. During a prompt turn, the permission and elicitation
- * requests sent through the prompt context carry the turn's caller to the client.
+ * <p>Each message comes with the signed-in user it is for, when there is one: in process, the user
+ * of the application request that sent it, captured from the application's security context; over
+ * HTTP, the user the host's security authenticated for the request that delivered it; over stdio,
+ * none. A handler method takes it as an
+ * {@link com.agentclientprotocol.sdk.identity.AcpIdentity AcpIdentity} or
+ * {@code java.security.Principal} parameter, or as the framework's own type through a resolver the
+ * framework integration registers ({@link NativeIdentityResolver}). With a framework adapter
+ * ({@link Builder#identityScope}) the user is also in the framework's security context while the
+ * method runs, so method security on the bean (Spring's {@code @PreAuthorize}) decides on it. An
+ * {@link com.agentclientprotocol.sdk.spec.AcpCaller AcpCaller} parameter receives the person the
+ * client declares in the request's {@code _meta} (null when it names none), trusted as much as the
+ * client is; the SDK does not merge the two. During a prompt turn, the permission and elicitation
+ * requests sent through the prompt context carry the turn's caller to the client. Sessions belong to
+ * the user who created them ({@link Builder#sessionOwners}).
  *
  * <h2>Extension points</h2>
  * <p>Each call of a handler method runs these steps on the handler's thread: the
@@ -211,12 +223,12 @@ public class AcpAgentSupport implements AutoCloseable {
 
 	private final AcpSyncAgent agent;
 
-	/** The agent's transport, whose principal each call sees. */
-	private final AcpAgentTransport transport;
+	/** The params type of each extension method, by method name. */
+	private final Map<String, Type> extensionParams;
 
 	private AcpAgentSupport(Definition definition, AcpAgentTransport transport) {
-		this.transport = transport;
 		this.handlers = definition.handlers();
+		this.extensionParams = definition.extensionParams();
 		this.advertisement = definition.advertisement();
 		this.argumentResolvers = definition.argumentResolvers();
 		this.returnValueHandlers = definition.returnValueHandlers();
@@ -234,6 +246,8 @@ public class AcpAgentSupport implements AutoCloseable {
 		// and the user response timeout defaults to it.
 		Optional.ofNullable(definition.requestTimeout()).ifPresent(agentBuilder::requestTimeout);
 		Optional.ofNullable(definition.userResponseTimeout()).ifPresent(agentBuilder::userResponseTimeout);
+		Optional.ofNullable(definition.identityScope()).ifPresent(agentBuilder::identityScope);
+		agentBuilder.sessionOwners(definition.sessionOwners());
 
 		// Wire discovered handlers to the agent builder
 		wireHandlers(agentBuilder);
@@ -379,13 +393,7 @@ public class AcpAgentSupport implements AutoCloseable {
 	 */
 	private void bindExtension(AcpAgent.SyncAgentBuilder agent, AcpHandlerMethod handler) {
 		Method method = handler.getMethod();
-		Type params = Object.class;
-		for (int i = 0; i < method.getParameterCount(); i++) {
-			if (!ExtensionParamsResolver.isConnectionType(method.getParameterTypes()[i])) {
-				params = method.getGenericParameterTypes()[i];
-			}
-		}
-		TypeRef<?> paramsType = TypeRef.of(params);
+		TypeRef<?> paramsType = TypeRef.of(this.extensionParams.getOrDefault(handler.getAcpMethod(), Object.class));
 		if (method.isAnnotationPresent(ExtNotification.class)) {
 			bindExtNotification(agent, handler, paramsType);
 		}
@@ -512,7 +520,7 @@ public class AcpAgentSupport implements AutoCloseable {
 				.promptContext(syncContext != null ? syncContext.async() : null)
 				.capabilities(agent.getClientCapabilities())
 				.agent(agent)
-				.principal(transport.principal())
+				.identity(AcpIdentityContext.current())
 				.build();
 
 		InterceptorChain chain = new InterceptorChain(interceptors);
@@ -604,7 +612,8 @@ public class AcpAgentSupport implements AutoCloseable {
 			ArgumentResolverComposite argumentResolvers,
 			ReturnValueHandlerComposite returnValueHandlers, List<AcpInterceptor> interceptors,
 			@Nullable Duration requestTimeout, @Nullable Duration userResponseTimeout, Duration cancelGracePeriod,
-			Duration maxPromptDuration, @Nullable ExecutorService handlerExecutor) {
+			Duration maxPromptDuration, @Nullable ExecutorService handlerExecutor, Map<String, Type> extensionParams,
+			@Nullable AcpIdentityScope identityScope, AcpSessionOwners sessionOwners) {
 	}
 
 	// ========== BUILDER ==========
@@ -646,6 +655,10 @@ public class AcpAgentSupport implements AutoCloseable {
 		private Duration maxPromptDuration = Duration.ZERO;
 
 		private @Nullable ExecutorService handlerExecutor;
+
+		private @Nullable AcpIdentityScope identityScope;
+
+		private @Nullable AcpSessionOwners sessionOwners;
 
 		/**
 		 * Adds a handler bean: finds the handler methods of its class and superclasses now, and
@@ -823,6 +836,39 @@ public class AcpAgentSupport implements AutoCloseable {
 		}
 
 		/**
+		 * Sets the framework adapter that puts the signed-in user of each message into the
+		 * framework's security context while a handler method runs, and clears it after, so the
+		 * method, and the beans it calls, see the user as the framework always shows it, method
+		 * security included (see {@code AcpAgent.SyncAgentBuilder.identityScope}). The framework
+		 * integrations set it when the framework's security is present. Default: none.
+		 * @param scope the scope
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code scope} is null
+		 */
+		public Builder identityScope(AcpIdentityScope scope) {
+			Assert.notNull(scope, "The identity scope must not be null");
+			this.identityScope = scope;
+			return this;
+		}
+
+		/**
+		 * Sets who may act on a session, and the record of owners the agents share: the check
+		 * ({@code new AcpSessionOwners(access)}) is asked before every session-scoped request and
+		 * {@code session/cancel} with the session's owner, the user who created it, and the record
+		 * holds the owners of sessions an application restores from its own storage. Every agent this
+		 * builder builds, every connection of a factory included, shares it. Default: a new record
+		 * with {@link AcpSessionAccess#ownerOnly()} per {@link #build()} or {@link #buildFactory()}.
+		 * @param owners the record
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code owners} is null
+		 */
+		public Builder sessionOwners(AcpSessionOwners owners) {
+			Assert.notNull(owners, "The session owners must not be null");
+			this.sessionOwners = owners;
+			return this;
+		}
+
+		/**
 		 * Adds a return value handler, for a return type the built-in handlers do not accept or to
 		 * replace one of them: custom handlers are asked before the built-in ones, in the order
 		 * they were added. A return type a custom handler supports is not checked when the agent is
@@ -906,21 +952,24 @@ public class AcpAgentSupport implements AutoCloseable {
 			}
 			ArgumentResolverComposite argumentResolvers = new ArgumentResolverComposite()
 				.addResolvers(customArgumentResolvers)
-				.addResolvers(defaultResolvers());
+				.addResolvers(defaultResolvers(customArgumentResolvers));
 			ReturnValueHandlerComposite returnValueHandlers = new ReturnValueHandlerComposite()
 				.addHandlers(customReturnValueHandlers)
 				.addHandlers(defaultReturnValueHandlers());
 			Map<String, AcpHandlerMethod> handlers = Map.copyOf(this.handlers);
 			HandlerSignatures.check(handlers, HANDLER_ANNOTATIONS, argumentResolvers, customArgumentResolvers,
 					returnValueHandlers, customReturnValueHandlers);
+			Map<String, Type> extensionParams = HandlerSignatures.extensionParams(handlers, argumentResolvers);
 			HandlerSignatures.checkSessionSetup(handlers, agentClasses);
 			HandlerSignatures.checkPrompt(handlers, agentClasses.get(0).getName());
 			AgentAdvertisement advertisement = AgentAdvertisement.of(List.copyOf(agentClasses), handlers,
 					HANDLER_ANNOTATIONS);
 			return new Definition(handlers, advertisement, argumentResolvers, returnValueHandlers,
 					List.copyOf(interceptors), requestTimeout, userResponseTimeout, cancelGracePeriod, maxPromptDuration,
-					handlerExecutor);
+					handlerExecutor, extensionParams, identityScope,
+					(sessionOwners != null) ? sessionOwners : new AcpSessionOwners());
 		}
+
 
 		/**
 		 * Discovers the handler methods of {@code agentClass} and its superclasses, and binds
@@ -982,7 +1031,7 @@ public class AcpAgentSupport implements AutoCloseable {
 					marks.put(acpMethod, "@" + annotation.getSimpleName());
 				}
 			});
-			String extensionMethod = extensionMethod(method);
+			String extensionMethod = HandlerSignatures.extensionMethod(method);
 			if (extensionMethod != null) {
 				marks.put(extensionMethod, method.isAnnotationPresent(ExtNotification.class) ? "@ExtNotification"
 						: "@ExtRequest");
@@ -1024,56 +1073,15 @@ public class AcpAgentSupport implements AutoCloseable {
 			return null;
 		}
 
-		/**
-		 * The extension method an {@link ExtRequest} or {@link ExtNotification} method
-		 * handles, or null when it has neither annotation.
-		 * @throws IllegalArgumentException if the name does not start with {@code _}, or the
-		 * method takes more than one parameter for the params (its other parameters may only
-		 * take its connection's capabilities, agent, caller or principal)
-		 */
-		private static @Nullable String extensionMethod(Method method) {
-			ExtRequest request = method.getAnnotation(ExtRequest.class);
-			ExtNotification notification = method.getAnnotation(ExtNotification.class);
-			String name = (request != null) ? request.value() : (notification != null) ? notification.value() : null;
-			if (name == null) {
-				return null;
-			}
-			ExtensionMethods.requireExtension(name);
-			rejectSessionParameters(method);
-			long paramsParameters = Arrays.stream(method.getParameterTypes())
-				.filter(type -> !ExtensionParamsResolver.isConnectionType(type))
-				.count();
-			if (paramsParameters > 1) {
-				throw new IllegalArgumentException("Extension handler " + method.getName()
-						+ " must take at most one parameter, which receives the params of " + name
-						+ ", besides NegotiatedCapabilities, AcpSyncAgent, AcpAsyncAgent, AcpCaller or Principal");
-			}
-			return name;
-		}
 
-		/**
-		 * Rejects an extension handler's {@code @SessionId}, {@code @ConfigId} or
-		 * {@code @ConfigValue} parameter: an extension method has no session, and the
-		 * parameter would otherwise be taken for the params.
-		 */
-		private static void rejectSessionParameters(Method method) {
-			for (java.lang.reflect.Parameter parameter : method.getParameters()) {
-				List.of(SessionId.class, ConfigId.class, ConfigValue.class)
-					.stream()
-					.filter(parameter::isAnnotationPresent)
-					.findFirst()
-					.ifPresent(annotation -> {
-						throw new IllegalArgumentException("Extension handler " + describe(method) + " has a @"
-								+ annotation.getSimpleName() + " parameter, but an extension method has no session;"
-								+ " read what it needs from its params instead");
-					});
-			}
-		}
-
-		private static List<ArgumentResolver> defaultResolvers() {
-			// Built-in resolvers (order matters - first match wins), after the custom ones
+		private static List<ArgumentResolver> defaultResolvers(List<ArgumentResolver> customResolvers) {
+			// Built-in resolvers (order matters - first match wins), after the custom ones. An
+			// extension method's params are what neither a custom resolver nor one of the
+			// surroundings supplies.
+			ArgumentResolverComposite surroundings = new ArgumentResolverComposite().addResolvers(customResolvers)
+				.addResolvers(ExtensionParamsResolver.surroundings());
 			return List.of(
-					new ExtensionParamsResolver(),
+					new ExtensionParamsResolver(surroundings),
 					new ConfigOptionResolver(),
 					new InitializeRequestResolver(),
 					new AuthenticateRequestResolver(),
@@ -1097,6 +1105,7 @@ public class AcpAgentSupport implements AutoCloseable {
 					new SessionIdResolver(),
 					new CapabilitiesResolver(),
 					new AcpCallerResolver(),
+					new AcpIdentityResolver(),
 					new PrincipalResolver());
 		}
 

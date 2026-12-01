@@ -9,27 +9,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Who sent a request: `AcpCaller`, in acp-core (`com.agentclientprotocol.sdk.spec`).** A client names the person a
-  request or response is for in its `_meta`, under `"agentclientprotocol.com/java-sdk/caller"`, as
-  `{"id":...,"name":...,"attributes":{...}}` (`name` and `attributes` left out when empty); the wire format beyond
+- **The signed-in user reaches the agent's handlers, per message: `AcpIdentity`, in acp-core
+  (`com.agentclientprotocol.sdk.identity`).** An identity is a subject, a nullable issuer, the user's authorities and
+  the security framework's own object for the user (Spring Security's `Authentication`, Quarkus's `SecurityIdentity`,
+  Micronaut's `Authentication`, or a plain `Principal`); two identities are equal when issuer and subject are. The SDK
+  carries it beside each message inside the JVM, never on the wire: the in-memory transport and the HTTP endpoint hand
+  each inbound message to the agent with its own identity, through queue drains on another sender's thread,
+  notifications (`session/cancel` too), and the calls the agent makes during the turn. A handler reads it from its
+  Reactor context (`AcpIdentityContext.read(ctx)`), from `PromptContext.getIdentity()` /
+  `SyncPromptContext.getIdentity()`, or on a synchronous handler's thread from `AcpIdentityContext.current()`.
+  Over stdio, and for an unauthenticated request, there is none and nothing changes.
+- **In process, the client captures the user when it sends: `AcpIdentityCapture`.** Set it with
+  `AcpClient.sync(..).identityCapture(capture)` (or `async`); a synchronous call asks it on the calling thread, a
+  reactive one when subscribed, from its Reactor context first. An identity already in the call's context
+  (`contextWrite(AcpIdentityContext.with(identity))`) or on the thread (`AcpIdentityContext.callAs(identity, ..)`),
+  such as an agent handler's, wins. One client connection serves every user of the application, and each message goes
+  as the user of the request that sent it. A `prompt(request, stop)` cancels as the prompt's user, from any thread.
+- **On the agent side, a framework adapter puts the user into the framework's security context: `AcpIdentityScope`.**
+  Set it with `identityScope(scope)` on `AcpAgent.AsyncAgentBuilder`, `AcpAgent.SyncAgentBuilder` or
+  `AcpAgentSupport.Builder`: a synchronous handler runs inside `scope.open(identity)` on its own thread, closed after,
+  also for a message for no one; a reactive handler's `Mono`, the `Mono` an annotated handler method returns, and the
+  calls a synchronous handler blocks on are subscribed with `scope.contextWith(..)` and the message's identity.
+- **The person who answers a permission request is told apart from the turn's user: `AcpReply` and `Attributed`.** A
+  client's permission or elicitation handler returns an `AcpReply` (`reply.asMono()` or `reply.await()`), and the
+  application completes it where the person answers, on that person's own request: `reply.complete(answer)` reads the
+  answerer there (the thread's identity, else the client's capture), or `complete(answer, identity)` names them. The
+  answer travels with that identity, and the client adds the caller derived from it to the answer's `_meta`. The agent
+  reads both with `requestPermissionAttributed(..)` and `createElicitationAttributed(..)`, new default methods of
+  `AcpAsyncAgent`, `SessionClient` and `SyncSessionClient`, which return an `Attributed` answer (`value()`,
+  `identity()`), while `getIdentity()` stays the turn's. `AcpAgentSession.sendRequestAttributed(..)` is the session's
+  form.
+- **Sessions belong to their creator: `AcpSessionAccess` and `AcpSessionOwners`.** The agent records the identity of
+  the `session/new` (and `session/fork`) request that created a session, and asks `AcpSessionAccess` before every
+  session-scoped request (a `session/` method whose params name a `sessionId`) and every `session/cancel`. The default,
+  `AcpSessionAccess.ownerOnly()`, admits the owner (same issuer and subject), and anyone on a session without a
+  recorded owner (created without an identity, as over stdio, or not created through this agent). A denied request is
+  answered `-32002` (Resource not found) with data `{"sessionId": ...}` and its handler is not called, so a session one
+  may not use reads as one that does not exist; a denied `session/cancel` is dropped with a WARN. An application whose
+  people share a conversation plugs in membership with `sessionAccess(..)` on the agent builders, or
+  `sessionOwners(new AcpSessionOwners(check))` there and on `AcpAgentSupport.Builder`; an `AcpSessionOwners` is the
+  record of owners with its check, which an annotated agent's factory shares between its connections, and which an
+  application seeds with the owners of sessions it restores. `AcpAgentSession` takes it in a new constructor. A deleted session's owner is forgotten; a closed one keeps it. The record lives in memory:
+  an agent that serves many sessions without deleting them holds one entry for each.
+- **The caller is derived from the signed-in user: `AcpCaller.of(identity)`.** A client that sends with an identity
+  adds `{"id": subject, "attributes": {"issuer": ...}}` (issuer only when there is one; nothing else of the identity) to
+  the `_meta` of `session/new`, `session/load`, `session/resume`, `session/fork` and `session/prompt`, and of a
+  permission or elicitation answer, unless the message names a caller. So the user reaches a downstream agent and an
+  agentic CLI, whose processes the identity cannot enter. A caller stays the client's claim: no "verified" flag, never
+  authentication.
+- **Who sent a request, as the client declares it: `AcpCaller`, in acp-core (`com.agentclientprotocol.sdk.spec`).** A
+  client names the person a request or response is for in its `_meta`, under `"agentclientprotocol.com/java-sdk/caller"`,
+  as `{"id":...,"name":...,"attributes":{...}}` (`name` and `attributes` left out when empty); the wire format beyond
   `_meta` does not change. `caller.addToMeta(meta)` returns a new `_meta` with the caller added, and
-  `AcpCaller.fromMeta(meta)` reads one back, leniently: a missing or malformed caller is empty, never an error. Attach
-  it to `session/new`, `session/prompt`, and to the `RequestPermissionResponse` of the person who answered. It is the
-  client's claim, trusted as much as the client is; in process, the application is the client, and this is how it tells
-  the agent which of its users acts.
+  `AcpCaller.fromMeta(meta)` reads one back, leniently: a missing or malformed caller is empty, never an error.
 - **A prompt turn passes its caller on.** During a turn whose `PromptRequest` names a caller, every permission request
   (`askPermission`, `askChoice`, `client().requestPermission`) and elicitation (`client().createElicitation`) the agent
   sends through its `PromptContext` or `SyncPromptContext` carries that caller in its `_meta`, unless the request names
   one itself. File, terminal and extension requests go as given. The answer's `_meta` is the client's: read the
   answerer with `AcpCaller.fromMeta(response.meta())`, which may be someone other than the turn's caller.
-- **Annotated handlers receive the caller and the signed-in user.** A handler method of an `@AcpAgent` can take an
-  `AcpCaller` parameter (the request's caller, or null) and a `java.security.Principal` parameter (the user the host
-  authenticated for the connection, or null over stdio and in process), extension handlers included. The SDK does not
-  reconcile the two. `AcpInvocationContext` has `getCaller()` and `getPrincipal()`, and its builder `principal(..)`;
-  the resolvers are `AcpCallerResolver` and `PrincipalResolver`, registered by default.
-- **`AcpAgentTransport.principal()`**, the user the host authenticated for the connection: null by default, as for
-  stdio and the in-process transport. `RemoteAcpConnection` takes it in a new constructor and returns it from
-  `principal()`; the HTTP endpoint gives each connection the principal of the request that opened it.
+- **Annotated handlers receive the user and the caller.** A handler method of an `@AcpAgent` can take an `AcpIdentity`
+  or `java.security.Principal` parameter (the message's signed-in user, or null; the `Principal` is the framework's
+  own object when it is one) and an `AcpCaller` parameter (the request's declared caller, or null), extension handlers
+  included. The SDK does not reconcile the two. A framework integration registers `NativeIdentityResolver` for its own
+  type (`new NativeIdentityResolver(Authentication.class)`). `AcpInvocationContext` has `getIdentity()`,
+  `getPrincipal()` and `getCaller()`, and its builder `identity(..)`; the default resolvers add `AcpIdentityResolver`,
+  `PrincipalResolver` and `AcpCallerResolver`. `ArgumentResolverComposite.getResolver(parameter)` is public.
+- **The agentic CLI hop.** `AcpForwarder.forward(..)` sends the downstream prompt as the upstream turn's user (an
+  in-process downstream agent sees the identity; any downstream gets the derived caller), and the person who answers
+  a forwarded permission request upstream is the answerer downstream too. `AcpForwarder.create(Consumer, Audit)` takes
+  an audit hook that hears of each forwarded prompt and permission answer (`AcpForwarder.Event`: kind, the upstream
+  and downstream session IDs, the identity and the caller). Choosing the CLI process, credentials and workspace per user
+  stays the application's: use `context.getIdentity()` to pick the downstream client.
+- **`AcpHttpEndpoint.create(jsonMapper, agentFactory, options, identities)`** maps each request's principal to its
+  identity; without it, `AcpIdentity.of(principal)`. **`RemoteAcpConnection.acceptInbound(message, identity)`** hands
+  a message to the agent with the identity of the request that delivered it.
 - **A separate timeout for the requests that wait for the user.** `userResponseTimeout` bounds how long the
   agent waits for an answer to `session/request_permission` and `elicitation/create`, so a person can take
   minutes while a file read, a terminal call or an extension request still fails at `requestTimeout`. Set it
@@ -55,13 +108,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is answered `cancelled`, logged at WARN.
 - **`PromptContext.getCaller()` and `SyncPromptContext.getCaller()`**: the turn's caller from the prompt request's
   `_meta`, or null. Both are new abstract methods, so a hand-written test double of either interface must add one.
+  `getIdentity()` is a new default method returning null.
 
 ### Changed
 
-- **Breaking: an HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection to the
-  principal of its `initialize` POST, and a WebSocket connection to that of its handshake. A later POST, GET or DELETE
-  on the connection whose principal differs (by `getName()`; an unauthenticated request and an authenticated one differ
-  too) is refused with 403 before anything is done for it. Before, any request that named the connection id was served.
+- **Breaking: an HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection
+  to the identity of its `initialize` POST, and a WebSocket connection to that of its handshake. A later POST, GET or
+  DELETE on the connection whose identity differs (by issuer and subject; an unauthenticated request and an
+  authenticated one differ too) is refused with 403 before anything is done for it. Before, any request that named the
+  connection id was served. Each POST's message is handled with that POST's own identity.
+- **Breaking: a session-scoped request for another user's session is refused.** Where messages carry identities (in
+  process with a capture, or over HTTP with the host's security), the default `AcpSessionAccess.ownerOnly()` answers
+  `-32002` to a request on a session another user created, and drops such a `session/cancel`. An application whose
+  users share sessions sets `sessionAccess(AcpSessionAccess.anyone())` (or `sessionOwners(new AcpSessionOwners(AcpSessionAccess.anyone()))` on `AcpAgentSupport.Builder`), or a membership check. `AcpErrorCodes` documents
+  that the SDK now sends `-32002` itself for this.
+- **Breaking: `ExtensionParamsResolver.isConnectionType(Class)` is removed.** The params of an extension method are the
+  parameter no other resolver supplies: `ExtensionParamsResolver` asks the custom resolvers and
+  `ExtensionParamsResolver.surroundings()` instead of a fixed list of types, so a framework's resolver for its own
+  type works on extension methods. An extension method with more than one params parameter is now refused when the
+  agent is built (`IllegalStateException`), not when the bean is added (`IllegalArgumentException`).
+- **A client with an identity adds the derived caller to its session requests and answers** (see Added); a client
+  without one sends as before.
 - **Breaking: `AcpAgentSettings` has a new component, `userResponseTimeout`, after `requestTimeout`.** Code
   that calls the record's constructor directly adds the argument (`null` keeps the SDK default); code that
   uses `AcpAgentSettings.builder()` is unaffected.

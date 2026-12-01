@@ -16,7 +16,10 @@ import com.agentclientprotocol.sdk.agent.SyncPromptContext;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
+import com.agentclientprotocol.sdk.spec.AcpReply;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionCancelled;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
@@ -30,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
+import reactor.util.context.Context;
 
 /**
  * Forwards a downstream agent's prompt turn up through the current upstream prompt turn, for an
@@ -78,6 +82,16 @@ import reactor.core.publisher.Mono;
  * already names a caller or the upstream turn has none, so the downstream agent knows whom the
  * turn is for.
  *
+ * <p><b>The user behind the turn.</b> The upstream turn's {@link AcpIdentity}
+ * ({@link PromptContext#getIdentity()}) cannot cross into the downstream agent's process, which
+ * runs with the credentials it was started with; choose the downstream client per user for that
+ * (a CLI process, credentials and workspace of the user's own). Within the JVM it does go on:
+ * {@code forward} sends the downstream prompt as the turn's user, so an in-process downstream agent
+ * handles it as that user, and a downstream client that derives callers adds the user's caller.
+ * The person who answered a forwarded permission request upstream is the answerer of the
+ * downstream request too. An {@link Audit} given to {@link #create(Consumer, Audit)} hears of each
+ * forwarded prompt and permission answer, with the identity and caller behind it.
+ *
  * <p><b>Cancellation.</b> When the upstream turn is cancelled ({@link PromptContext#whenCancelled()}),
  * the downstream turn is stopped with {@code session/cancel}, and {@code forward} still returns
  * the downstream answer, normally stop reason {@code cancelled}, which the upstream handler can
@@ -111,8 +125,57 @@ public final class AcpForwarder {
 	/** What receives a session update of a downstream session no turn binds. */
 	private final Consumer<SessionNotification> outOfTurnUpdates;
 
-	private AcpForwarder(Consumer<SessionNotification> outOfTurnUpdates) {
+	/** Hears of each forwarded prompt and permission answer. */
+	private final Audit audit;
+
+	private AcpForwarder(Consumer<SessionNotification> outOfTurnUpdates, Audit audit) {
 		this.outOfTurnUpdates = outOfTurnUpdates;
+		this.audit = audit;
+	}
+
+	/**
+	 * Hears of what a forwarder passes between the two agents, for an audit log that ties a
+	 * downstream agent's work (an agentic CLI's session) to the user it was done for. Called on the
+	 * thread that forwards, before the prompt is sent and after the permission answer arrived; keep
+	 * it quick. An exception it throws fails that forward.
+	 */
+	@FunctionalInterface
+	public interface Audit {
+
+		/** An audit that records nothing. */
+		Audit NONE = event -> {
+		};
+
+		/**
+		 * Records one forwarded prompt or permission answer.
+		 * @param event what was forwarded, and for whom
+		 */
+		void forwarded(Event event);
+
+	}
+
+	/**
+	 * One forwarded message.
+	 * @param kind what was forwarded
+	 * @param upstreamSessionId the upstream session the turn belongs to
+	 * @param downstreamSessionId the downstream session it was forwarded to or from
+	 * @param identity for {@link Kind#PROMPT}, the upstream turn's user; for
+	 * {@link Kind#PERMISSION_ANSWER}, who answered upstream; null when there is none
+	 * @param caller the upstream turn's caller, or null when it names none
+	 */
+	public record Event(Kind kind, String upstreamSessionId, String downstreamSessionId,
+			@Nullable AcpIdentity identity, @Nullable AcpCaller caller) {
+	}
+
+	/** What a forwarder passed on. */
+	public enum Kind {
+
+		/** A prompt sent downstream for an upstream turn. */
+		PROMPT,
+
+		/** The upstream answer to a downstream permission request, sent back downstream. */
+		PERMISSION_ANSWER
+
 	}
 
 	/**
@@ -121,9 +184,12 @@ public final class AcpForwarder {
 	 * @return a new forwarder
 	 */
 	public static AcpForwarder create() {
-		return new AcpForwarder(notification -> logger.debug(
-				"Dropped a {} update for downstream session {}: no upstream turn is being forwarded",
-				notification.update().getClass().getSimpleName(), notification.sessionId()));
+		return new AcpForwarder(AcpForwarder::dropOutOfTurn, Audit.NONE);
+	}
+
+	private static void dropOutOfTurn(SessionNotification notification) {
+		logger.debug("Dropped a {} update for downstream session {}: no upstream turn is being forwarded",
+				notification.update().getClass().getSimpleName(), notification.sessionId());
 	}
 
 	/**
@@ -135,9 +201,23 @@ public final class AcpForwarder {
 	 * @return a new forwarder
 	 */
 	public static AcpForwarder create(Consumer<SessionNotification> outOfTurnUpdates) {
-		Assert.notNull(outOfTurnUpdates, "The out-of-turn update handler must not be null");
-		return new AcpForwarder(outOfTurnUpdates);
+		return create(outOfTurnUpdates, Audit.NONE);
 	}
+
+	/**
+	 * Creates a forwarder that hands session updates arriving outside a forwarded turn to
+	 * {@code outOfTurnUpdates}, as {@link #create(Consumer)} does, and tells {@code audit} of each
+	 * forwarded prompt and permission answer.
+	 * @param outOfTurnUpdates what receives each update outside a turn
+	 * @param audit what hears of each forwarded prompt and permission answer
+	 * @return a new forwarder
+	 */
+	public static AcpForwarder create(Consumer<SessionNotification> outOfTurnUpdates, Audit audit) {
+		Assert.notNull(outOfTurnUpdates, "The out-of-turn update handler must not be null");
+		Assert.notNull(audit, "The audit must not be null");
+		return new AcpForwarder(outOfTurnUpdates, audit);
+	}
+
 
 	/**
 	 * Returns the session update handler for an asynchronous downstream client's builder
@@ -196,12 +276,15 @@ public final class AcpForwarder {
 		Assert.notNull(request, "The prompt request must not be null");
 		return Mono.defer(() -> {
 			bind(request.sessionId(), upstream);
+			audit(Kind.PROMPT, upstream, request.sessionId(), upstream.getIdentity());
 			CancellationSignal stop = new CancellationSignal();
 			Disposable cancelling = upstream.whenCancelled().subscribe(null, null, stop::cancel);
-			return downstream.prompt(withCaller(request, upstream.getCaller()), stop).doFinally(signal -> {
-				cancelling.dispose();
-				turns.remove(request.sessionId(), upstream);
-			});
+			return downstream.prompt(withCaller(request, upstream.getCaller()), stop)
+				.contextWrite(context -> asTurnUser(context, upstream))
+				.doFinally(signal -> {
+					cancelling.dispose();
+					turns.remove(request.sessionId(), upstream);
+				});
 		});
 	}
 
@@ -225,7 +308,15 @@ public final class AcpForwarder {
 		CancellationSignal stop = new CancellationSignal();
 		Disposable cancelling = context.whenCancelled().subscribe(null, null, stop::cancel);
 		try {
-			return downstream.prompt(withCaller(request, context.getCaller()), stop);
+			audit(Kind.PROMPT, context, request.sessionId(), context.getIdentity());
+			PromptRequest withCaller = withCaller(request, context.getCaller());
+			return AcpIdentityContext.callAs(context.getIdentity(), () -> downstream.prompt(withCaller, stop));
+		}
+		catch (RuntimeException e) {
+			throw e;
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
 		}
 		finally {
 			cancelling.dispose();
@@ -259,9 +350,28 @@ public final class AcpForwarder {
 				return Mono.just(new RequestPermissionResponse(new PermissionCancelled()));
 			}
 			return upstream.client()
-				.requestPermission(new RequestPermissionRequest(upstream.getSessionId(), request.toolCall(),
-						request.options(), withoutCaller(request.meta())));
+				.requestPermissionAttributed(new RequestPermissionRequest(upstream.getSessionId(), request.toolCall(),
+						request.options(), withoutCaller(request.meta())))
+				.flatMap(answer -> {
+					audit(Kind.PERMISSION_ANSWER, upstream, request.sessionId(), answer.identity());
+					// The upstream answerer answers the downstream request too.
+					AcpReply<RequestPermissionResponse> reply = AcpReply.create();
+					reply.complete(answer.value(), answer.identity());
+					return reply.asMono();
+				});
 		});
+	}
+
+	private void audit(Kind kind, PromptContext upstream, String downstreamSessionId,
+			@Nullable AcpIdentity identity) {
+		this.audit.forwarded(new Event(kind, upstream.getSessionId(), downstreamSessionId, identity,
+				upstream.getCaller()));
+	}
+
+	/** The context of a downstream call, as the upstream turn's user unless it names one already. */
+	private static Context asTurnUser(Context context, PromptContext upstream) {
+		return AcpIdentityContext.read(context).isPresent() ? context
+				: AcpIdentityContext.put(context, upstream.getIdentity());
 	}
 
 	/** The prompt with {@code caller} in its {@code _meta}, unless it names one or there is none. */

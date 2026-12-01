@@ -51,9 +51,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  *                   capabilities
  *                        |
  *            protocol: spec + error
- *                   /          \
- *                json          util
+ *                   /     |     \
+ *                json  identity  util
  * </pre>
+ *
+ * <p>
+ * {@code identity} holds the vocabulary of who a message is for and the SPIs framework adapters
+ * implement; every layer above may use it, and it uses only {@code util}.
+ * </p>
  *
  * <p>
  * {@code forward} sits on top: an agent that is the client of another agent needs both runtimes, and
@@ -96,6 +101,7 @@ class ArchitectureTest {
 	static final ArchRule layers = layeredArchitecture().consideringOnlyDependenciesInLayers()
 		.layer("Util").definedBy("com.agentclientprotocol.sdk.util..")
 		.layer("Json").definedBy("com.agentclientprotocol.sdk.json..")
+		.layer("Identity").definedBy("com.agentclientprotocol.sdk.identity..")
 		.layer("Protocol").definedBy("com.agentclientprotocol.sdk.spec..", "com.agentclientprotocol.sdk.error..")
 		.layer("Capabilities").definedBy("com.agentclientprotocol.sdk.capabilities..")
 		.layer("Client").definedBy("com.agentclientprotocol.sdk.client..")
@@ -107,6 +113,7 @@ class ArchitectureTest {
 		.whereLayer("Capabilities").mayOnlyBeAccessedByLayers("Client", "Agent", "Forward")
 		.whereLayer("Protocol").mayOnlyBeAccessedByLayers("Capabilities", "Client", "Agent", "Forward")
 		.whereLayer("Json").mayOnlyBeAccessedByLayers("Protocol", "Capabilities", "Client", "Agent", "Forward")
+		.whereLayer("Identity").mayOnlyBeAccessedByLayers("Protocol", "Capabilities", "Client", "Agent", "Forward")
 		.because("clients and agents share the protocol layer but never each other; forwarding, which "
 				+ "joins an agent to a client, sits on top of both; the JSON SPI and utilities sit underneath "
 				+ "everything");
@@ -184,7 +191,7 @@ class ArchitectureTest {
 				"com.agentclientprotocol.sdk.util", "com.agentclientprotocol.sdk.capabilities",
 				"com.agentclientprotocol.sdk.client", "com.agentclientprotocol.sdk.client.transport",
 				"com.agentclientprotocol.sdk.agent", "com.agentclientprotocol.sdk.agent.transport",
-				"com.agentclientprotocol.sdk.forward"))
+				"com.agentclientprotocol.sdk.forward", "com.agentclientprotocol.sdk.identity"))
 		.should()
 		.beFreeOfCycles();
 

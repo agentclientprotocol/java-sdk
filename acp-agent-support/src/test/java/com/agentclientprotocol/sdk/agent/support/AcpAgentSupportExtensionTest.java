@@ -222,9 +222,10 @@ class AcpAgentSupportExtensionTest {
 	}
 
 	@Test
-	void discoveryRejectsMoreThanOneParameter() {
-		assertThatThrownBy(() -> AcpAgentSupport.create(new TwoParamsAgent()))
-			.isInstanceOf(IllegalArgumentException.class)
+	void buildingRejectsMoreThanOneParamsParameter() {
+		// Known once every resolver is: a custom resolver may supply one of the two.
+		AcpAgentSupport.Builder builder = AcpAgentSupport.create(new TwoParamsAgent());
+		assertThatThrownBy(builder::buildFactory).isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("two");
 	}
 

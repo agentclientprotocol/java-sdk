@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.agent;
 
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
@@ -107,6 +108,19 @@ public interface AcpAsyncAgent {
 	Mono<AcpSchema.RequestPermissionResponse> requestPermission(AcpSchema.RequestPermissionRequest request);
 
 	/**
+	 * Asks the client to let the user approve a tool call, as {@link #requestPermission} does, and
+	 * emits the answer with who gave it: in process, the user whose application request completed
+	 * the client's answer ({@code AcpReply}), who may be someone other than the user of the turn
+	 * that asked. The interface's default attributes the answer to no one.
+	 * @param request the session, the tool call and the permission options
+	 * @return a {@code Mono} emitting the user's choice and who made it
+	 */
+	default Mono<Attributed<AcpSchema.RequestPermissionResponse>> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return requestPermission(request).map(response -> new Attributed<>(response, null));
+	}
+
+	/**
 	 * Asks the client for the content of a text file ({@code fs/read_text_file}), including unsaved
 	 * changes in its editor. The client must have advertised {@code fs.readTextFile}.
 	 * @param request the session, an absolute path, and optionally a 1-based first line and a line
@@ -186,6 +200,18 @@ public interface AcpAsyncAgent {
 	 * client did not advertise the mode
 	 */
 	Mono<AcpSchema.CreateElicitationResponse> createElicitation(AcpSchema.CreateElicitationRequest request);
+
+	/**
+	 * Asks the client to collect input from the user, as {@link #createElicitation} does, and emits
+	 * the answer with who gave it, as {@link #requestPermissionAttributed} does. The interface's
+	 * default attributes the answer to no one.
+	 * @param request the elicitation
+	 * @return a {@code Mono} emitting the user's answer and who gave it
+	 */
+	default Mono<Attributed<AcpSchema.CreateElicitationResponse>> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		return createElicitation(request).map(response -> new Attributed<>(response, null));
+	}
 
 	/**
 	 * Tells the client that the outside interaction of a URL-mode elicitation has finished

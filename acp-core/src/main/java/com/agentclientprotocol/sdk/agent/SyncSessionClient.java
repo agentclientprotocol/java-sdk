@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent;
 
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
@@ -73,6 +74,20 @@ public interface SyncSessionClient {
 	AcpSchema.RequestPermissionResponse requestPermission(AcpSchema.RequestPermissionRequest request);
 
 	/**
+	 * Asks the client to let the user approve a tool call and waits, as {@link #requestPermission}
+	 * does, and returns the answer with who gave it: in process, the user whose application request
+	 * completed the client's answer, who may be someone other than the user of the turn
+	 * ({@code SyncPromptContext.getIdentity()}). The interface's default attributes the answer to no
+	 * one.
+	 * @param request the session, the tool call and the permission options
+	 * @return the user's choice and who made it
+	 */
+	default Attributed<AcpSchema.RequestPermissionResponse> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return new Attributed<>(requestPermission(request), null);
+	}
+
+	/**
 	 * Asks the client to start a command in a new terminal ({@code terminal/create}) and waits for
 	 * the terminal's ID. ACP requires the agent to release every terminal it creates with
 	 * {@link #releaseTerminal}; {@link SyncPromptContext#execute(Command)} does the whole sequence
@@ -129,6 +144,18 @@ public interface SyncSessionClient {
 	 * advertise the request's mode
 	 */
 	AcpSchema.CreateElicitationResponse createElicitation(AcpSchema.CreateElicitationRequest request);
+
+	/**
+	 * Asks the client to collect input from the user and waits, as {@link #createElicitation} does,
+	 * and returns the answer with who gave it, as {@link #requestPermissionAttributed} does. The
+	 * interface's default attributes the answer to no one.
+	 * @param request the elicitation
+	 * @return the user's answer and who gave it
+	 */
+	default Attributed<AcpSchema.CreateElicitationResponse> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		return new Attributed<>(createElicitation(request), null);
+	}
 
 	/**
 	 * Tells the client that the outside interaction of a URL-mode elicitation has finished

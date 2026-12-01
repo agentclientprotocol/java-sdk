@@ -166,6 +166,9 @@ Handler methods support flexible signatures. The runtime automatically resolves 
 | `@ConfigId String`, `@ConfigValue String/boolean/Object` | The option id and typed value, in a `@SetSessionConfigOption` handler. |
 | `NegotiatedCapabilities` | The capabilities negotiated with the client on the request's connection (any handler). |
 | `AcpSyncAgent` / `AcpAsyncAgent` | The agent serving the request's connection (any handler). |
+| `AcpIdentity` / `java.security.Principal` | The signed-in user the message is for (any handler), or null over stdio and without authentication. |
+| The framework's own type, such as Spring Security's `Authentication` | The same user, through a `NativeIdentityResolver` the framework integration registers. |
+| `AcpCaller` | Who the request is for, as the client declares it in `_meta` (any handler), or null. |
 
 Every handler, extension handlers included, can take `NegotiatedCapabilities`, `AcpSyncAgent` or
 `AcpAsyncAgent`, resolved for the connection the request arrived on. The capabilities are what the
@@ -180,6 +183,37 @@ void modelsChanged(ModelsChanged event, AcpSyncAgent agent) {
     agent.sendSessionUpdate(event.sessionId(),
             new ConfigOptionUpdate(configOptions(event.models())));
 }
+```
+
+### Who a call is for
+
+Each message comes with the signed-in user it is for, carried beside it inside the JVM, never on
+the wire: in process, the user of the application request that sent it, which the client captures
+from the application's security context (`AcpClient...identityCapture(..)`); over HTTP, the user the
+host's security authenticated for the request that delivered it. A handler method takes it as an
+`AcpIdentity` (subject, issuer, authorities and the framework's own object) or a `Principal`
+parameter. With a framework adapter (`identityScope(..)` on the builder; the Spring Boot starter sets
+it when Spring Security is present) the user is also in the framework's security context while the
+method runs, so the beans the method calls, and method security on the agent bean, see it.
+
+```java
+@Prompt
+PromptResponse prompt(PromptRequest request, AcpIdentity user, SyncPromptContext context) {
+    // A supervisor may answer the adjuster's turn: the answer says who.
+    Attributed<RequestPermissionResponse> answer = context.client().requestPermissionAttributed(approval);
+    log.info("{} approved {}'s payout", answer.identity().subject(), user.subject());
+    return PromptResponse.endTurn();
+}
+```
+
+A session belongs to the user who created it: a request on another user's session is answered
+`-32002` (Resource not found), and such a `session/cancel` is dropped. An application whose people
+share a conversation sets its own check with `sessionOwners(new AcpSessionOwners(check))`:
+
+```java
+AcpSessionAccess members = (sessionId, method, owner, user) ->
+        owner == null || owner.equals(user) || desk.isMember(sessionId, user);
+AcpAgentSupport.create(agent).sessionOwners(new AcpSessionOwners(members)).buildFactory();
 ```
 
 ### Example Handler Signatures

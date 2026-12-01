@@ -62,13 +62,14 @@ import java.lang.annotation.Target;
  *   <li>{@code AcpSyncAgent} or {@code AcpAsyncAgent}: the connection's agent, to send session
  *   updates (such as a {@code ConfigOptionUpdate}) and requests to the client outside a prompt
  *   turn</li>
- *   <li>{@code java.security.Principal}: the user the host authenticated for the connection (over
- *   HTTP, the principal of the request that opened it), or null over stdio, in process and
- *   without authentication</li>
+ *   <li>{@code AcpIdentity} or {@code java.security.Principal}: the signed-in user the message is
+ *   for, as the host's security authenticated them (in process, the user of the application
+ *   request that sent it; over HTTP, of the request that delivered it), or null over stdio and
+ *   without authentication. A framework integration also supplies its own type, such as Spring
+ *   Security's {@code Authentication}</li>
  *   <li>{@code AcpCaller}: who sent this request, as the client declares it in the request's
  *   {@code _meta}, or null when it names no one. It is the client's claim, not authentication,
- *   and the SDK does not reconcile it with the principal; in process, the application is the
- *   client and names its user this way</li>
+ *   and the SDK does not reconcile it with the identity</li>
  * </ul>
  * A parameter that a call cannot fill is rejected when the agent is built
  * ({@code build()} or {@code buildFactory()} throws an {@code IllegalStateException} naming the

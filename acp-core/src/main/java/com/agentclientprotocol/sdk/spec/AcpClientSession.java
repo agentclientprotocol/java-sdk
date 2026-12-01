@@ -7,8 +7,12 @@ package com.agentclientprotocol.sdk.spec;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityCapture;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.util.AcpSchedulers;
 import com.agentclientprotocol.sdk.util.Assert;
+import com.agentclientprotocol.sdk.util.HandlerContexts;
 import com.agentclientprotocol.sdk.util.HandlerFailures;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
@@ -17,9 +21,11 @@ import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
+import reactor.util.context.Context;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -43,6 +49,14 @@ import reactor.core.scheduler.Scheduler;
  * This is the client-side session that sends requests to an agent (initialize,
  * newSession, prompt, etc.) and handles incoming requests from the agent (readTextFile,
  * writeTextFile, requestPermission, etc.)
+ * </p>
+ *
+ * <p>
+ * A request or notification sent with an {@link AcpIdentity} in its Reactor context
+ * ({@link AcpIdentityContext}) carries it to the transport, which an in-process transport passes
+ * beside the message, and gets the caller derived from it in its {@code _meta} when it is a
+ * session request that names none ({@link AcpCaller#of(AcpIdentity)}). The answer to a request from
+ * the agent carries the identity of whoever completed its {@link AcpReply}.
  * </p>
  *
  * @author Mark Pollack
@@ -101,6 +115,9 @@ public class AcpClientSession implements AcpSession {
 	/** Set once this session starts closing itself, so a transport termination it caused is not reported. */
 	private volatile boolean closing;
 
+	/** Reads the answerer of an {@link AcpReply} completed without one; null for none. */
+	private final @Nullable AcpIdentityCapture identityCapture;
+
 	/**
 	 * Functional interface for handling incoming JSON-RPC requests. Implementations
 	 * should process the request parameters and return a response.
@@ -149,8 +166,27 @@ public class AcpClientSession implements AcpSession {
 	public AcpClientSession(Duration requestTimeout, AcpClientTransport transport,
 			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
 			Function<? super Mono<Void>, ? extends Publisher<Void>> connectHook) {
+		this(requestTimeout, transport, requestHandlers, notificationHandlers, connectHook, null);
+	}
+
+	/**
+	 * Creates a new AcpClientSession with the specified configuration and handlers, and the
+	 * capture that reads who answered when an {@link AcpReply} is completed without naming them.
+	 * @param requestTimeout Duration to wait for responses
+	 * @param transport Transport implementation for message exchange
+	 * @param requestHandlers Map of method names to request handlers
+	 * @param notificationHandlers Map of method names to notification handlers
+	 * @param connectHook Hook that allows transforming the connection Publisher prior to
+	 * subscribing
+	 * @param identityCapture the client's identity capture, or null for none
+	 */
+	public AcpClientSession(Duration requestTimeout, AcpClientTransport transport,
+			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
+			Function<? super Mono<Void>, ? extends Publisher<Void>> connectHook,
+			@Nullable AcpIdentityCapture identityCapture) {
 
 		Assert.notNull(requestTimeout, "The requestTimeout can not be null");
+		this.identityCapture = identityCapture;
 		Assert.notNull(transport, "The transport can not be null");
 		Assert.notNull(requestHandlers, "The requestHandlers can not be null");
 		Assert.notNull(notificationHandlers, "The notificationHandlers can not be null");
@@ -276,9 +312,12 @@ public class AcpClientSession implements AcpSession {
 		logger.debug("Received request method={} id={}", request.method(), request.id());
 		logger.trace("Incoming request method='{}' id={}", request.method(), request.id());
 		Mono<Void> inOrder = Mono.create(sink -> this.notifications.inOrder(sink::success));
-		this.inbound.track(request, inOrder.then(handleIncomingRequest(request)))
+		// Whoever completes the handler's AcpReply is recorded here, and the answer goes with them.
+		AnswerSlot slot = new AnswerSlot(this.identityCapture);
+		this.inbound.track(request, inOrder.then(handleIncomingRequest(request, slot)))
 			.onErrorResume(error -> Mono.just(InboundMessages.error(request, error)))
-			.flatMap(this.transport::sendMessage)
+			.flatMap(response -> this.transport.sendMessage(response)
+				.contextWrite(AcpIdentityContext.with(slot.answerer())))
 			.onErrorComplete(t -> {
 				logger.warn("Issue sending response to the agent, ", t);
 				return true;
@@ -316,7 +355,8 @@ public class AcpClientSession implements AcpSession {
 	 * @param request The incoming JSON-RPC request
 	 * @return A Mono containing the JSON-RPC response
 	 */
-	private Mono<AcpSchema.JSONRPCResponse> handleIncomingRequest(AcpSchema.JSONRPCRequest request) {
+	private Mono<AcpSchema.JSONRPCResponse> handleIncomingRequest(AcpSchema.JSONRPCRequest request,
+			AnswerSlot slot) {
 		return Mono.defer(() -> {
 			var handler = this.requestHandlers.get(request.method());
 			if (handler == null) {
@@ -331,11 +371,16 @@ public class AcpClientSession implements AcpSession {
 
 			logger.debug("Invoking handler for method '{}'", request.method());
 			logger.trace("Handler params for '{}': {}", request.method(), request.params());
-			return InboundMessages.requireResult(HandlerFailures.invoke(() -> handler.handle(InboundMessages.paramsOrEmpty(request.params()))),
+			// The slot is held while the handler builds its answer, so an AcpReply it creates
+			// knows the client's capture before anyone can complete it.
+			Context slotContext = Context.of(AnswerSlot.KEY, slot);
+			return InboundMessages.requireResult(HandlerFailures.invoke(() -> HandlerContexts.supply(slotContext,
+					() -> handler.handle(InboundMessages.paramsOrEmpty(request.params())))),
 					request.method())
 				.doOnSuccess(result -> logger.debug("Handler for '{}' completed successfully", request.method()))
 				.doOnError(error -> logger.debug("Handler for '{}' threw error: {}", request.method(), error.getMessage()))
-				.map(result -> InboundMessages.result(request, result));
+				.map(result -> InboundMessages.result(request, DerivedCallers.withCaller(result, slot.answerer())))
+				.contextWrite(context -> context.putAll(slotContext.readOnly()));
 		});
 	}
 
@@ -388,7 +433,8 @@ public class AcpClientSession implements AcpSession {
 	 */
 	@Override
 	public <T> Mono<T> sendRequest(String method, Object requestParams, TypeRef<T> typeRef) {
-		return this.outbound.sendRequest(method, requestParams, typeRef);
+		return asSender(identity -> this.outbound.sendRequest(method,
+				DerivedCallers.withCaller(requestParams, identity), typeRef));
 	}
 
 	/**
@@ -407,7 +453,30 @@ public class AcpClientSession implements AcpSession {
 	 */
 	public <T> Mono<T> sendRequest(String method, Object requestParams, TypeRef<T> typeRef,
 			@Nullable Duration timeout) {
-		return this.outbound.sendRequest(method, requestParams, typeRef, timeout);
+		return asSender(identity -> this.outbound.sendRequest(method,
+				DerivedCallers.withCaller(requestParams, identity), typeRef, timeout));
+	}
+
+	/**
+	 * Sends as the user the call is for ({@link AcpIdentityContext#resolve}): {@code send} gets the
+	 * identity, or null, and the transport finds it in the send's Reactor context.
+	 */
+	private <T> Mono<T> asSender(Function<@Nullable AcpIdentity, Mono<T>> send) {
+		return Mono.deferContextual(ctx -> {
+			AcpIdentity known = AcpIdentityContext.read(ctx).orElseGet(AcpIdentityContext::current);
+			if (known != null || this.identityCapture == null) {
+				// Sent at subscription, as before identities: no reactive step in between.
+				return sendAs(send, known);
+			}
+			return AcpIdentityContext.resolve(ctx, this.identityCapture)
+				.map(Optional::of)
+				.defaultIfEmpty(Optional.empty())
+				.flatMap(identity -> sendAs(send, identity.orElse(null)));
+		});
+	}
+
+	private static <T> Mono<T> sendAs(Function<@Nullable AcpIdentity, Mono<T>> send, @Nullable AcpIdentity identity) {
+		return send.apply(identity).contextWrite(context -> AcpIdentityContext.put(context, identity));
 	}
 
 	/**
@@ -418,7 +487,16 @@ public class AcpClientSession implements AcpSession {
 	 */
 	@Override
 	public Mono<Void> sendNotification(String method, @Nullable Object params) {
-		return this.outbound.sendNotification(method, params);
+		return asSender(identity -> this.outbound.sendNotification(method, params));
+	}
+
+	/**
+	 * Returns the capture this session reads the sender of a call with when the call carries no
+	 * identity, as given to the constructor.
+	 * @return the capture, or null for none
+	 */
+	public @Nullable AcpIdentityCapture identityCapture() {
+		return this.identityCapture;
 	}
 
 	/**

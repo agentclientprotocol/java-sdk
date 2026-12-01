@@ -138,4 +138,19 @@ public final class AcpListeners {
 		return AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), factory, settings.toOptions(false));
 	}
 
+	/**
+	 * Returns the endpoint as {@link #endpoint(AcpAgentSettings, AcpAgentFactory)} does, mapping
+	 * each request's principal to its identity with {@code identities}, as a framework's security
+	 * integration does.
+	 * @param settings the agent settings
+	 * @param factory the factory creating one agent per connection
+	 * @param identities maps a request's principal to the identity its message is handled with
+	 * @return the endpoint, not started
+	 */
+	public static AcpHttpEndpoint endpoint(AcpAgentSettings settings, AcpAgentFactory factory,
+			AcpIdentityMapper identities) {
+		return AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), factory, settings.toOptions(false),
+				identities::identityOf);
+	}
+
 }

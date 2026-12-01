@@ -11,6 +11,7 @@ import java.util.concurrent.TimeoutException;
 import com.agentclientprotocol.sdk.error.AcpException;
 import com.agentclientprotocol.sdk.error.AcpTimeoutException;
 import com.agentclientprotocol.sdk.util.AcpSchedulers;
+import com.agentclientprotocol.sdk.util.HandlerContexts;
 import org.jspecify.annotations.Nullable;
 import reactor.core.Exceptions;
 import reactor.core.publisher.Mono;
@@ -22,7 +23,8 @@ import reactor.core.publisher.Mono;
  * {@link TimeoutException}; an interrupt of the waiting thread (the SDK interrupts a sync handler
  * to cancel it) becomes a {@link CancellationException}, with the thread's interrupt flag set
  * again; any other checked cause becomes an {@link AcpException}. Runtime failures pass through
- * unchanged.
+ * unchanged. On a synchronous handler's thread the {@code Mono} is subscribed with the Reactor
+ * context of the message the handler runs for, so a call it makes carries the message's identity.
  * Use it to block on the asynchronous API with the same rules.
  */
 public final class SyncCalls {
@@ -50,7 +52,10 @@ public final class SyncCalls {
 	 */
 	public static <T> @Nullable T block(Mono<T> mono, @Nullable Duration timeout) {
 		try {
-			return (timeout != null) ? AcpSchedulers.withTimeout(mono, timeout).block() : mono.block();
+			// A handler's blocking call continues its message's chain: who it is for, and the
+			// framework's reactive security context (HandlerContexts).
+			Mono<T> call = mono.contextWrite(HandlerContexts.current());
+			return (timeout != null) ? AcpSchedulers.withTimeout(call, timeout).block() : call.block();
 		}
 		catch (RuntimeException failure) {
 			throw translate(failure);

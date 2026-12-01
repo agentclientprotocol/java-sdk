@@ -4,12 +4,16 @@
 
 package com.agentclientprotocol.sdk.http.server;
 
+import java.security.Principal;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
+import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Mono;
 
 /**
@@ -33,7 +37,9 @@ import reactor.core.publisher.Mono;
  * <p>The endpoint answers 403 to a request whose {@code Origin} is neither a loopback origin nor
  * listed in {@link StreamableHttpAcpAgentTransportOptions#allowedOrigins()}, over HTTP and on the
  * handshake. It has no authentication: the host's framework security protects the path, and
- * hands the principal over in {@link AcpHttpExchange#principal()}.
+ * hands the principal over in {@link AcpHttpExchange#principal()}, which the endpoint maps to the
+ * {@link AcpIdentity} each request's message is handled with, and binds each connection to the
+ * identity of the request that opened it (403 for another user's request).
  *
  * @author Mark Pollack
  */
@@ -51,6 +57,26 @@ public interface AcpHttpEndpoint {
 	static AcpHttpEndpoint create(AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
 			StreamableHttpAcpAgentTransportOptions options) {
 		return new DefaultAcpHttpEndpoint(jsonMapper, agentFactory, options);
+	}
+
+	/**
+	 * Creates an endpoint that maps each request's authenticated principal to the identity its
+	 * message is handled with, as a framework adapter does to carry the framework's own object, its
+	 * authorities and its issuer ({@code create(..)} without it uses
+	 * {@link AcpIdentity#of(Principal)}: the principal's name and the principal itself). A
+	 * connection is bound to the identity of the request that opened it, compared by issuer and
+	 * subject.
+	 * @param jsonMapper the mapper that reads and writes the messages
+	 * @param agentFactory creates the agent for each connection
+	 * @param options the endpoint's limits, timings and allowed origins
+	 * @param identities maps a request's principal to its identity; it may return null for a
+	 * principal that is no signed-in user
+	 * @return the endpoint, not started
+	 * @throws IllegalArgumentException if an argument is null
+	 */
+	static AcpHttpEndpoint create(AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
+			StreamableHttpAcpAgentTransportOptions options, Function<Principal, @Nullable AcpIdentity> identities) {
+		return new DefaultAcpHttpEndpoint(jsonMapper, agentFactory, options, identities);
 	}
 
 	/**

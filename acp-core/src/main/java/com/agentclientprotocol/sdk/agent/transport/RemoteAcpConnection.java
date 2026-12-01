@@ -4,7 +4,6 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
-import java.security.Principal;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -13,6 +12,8 @@ import java.util.function.Function;
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.AcpAsyncAgent;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
@@ -39,6 +40,12 @@ import reactor.core.publisher.Sinks;
  * routing stay in the adapter. Its life is: construct it, {@link #start} it with the factory,
  * feed it messages and forward what it emits, then {@link #closeGracefully()} or
  * {@link #close()} it when the client goes away or the listener shuts down.
+ *
+ * <p>Each inbound message can carry the {@link AcpIdentity} of the network request it came in
+ * ({@link #acceptInbound(JSONRPCMessage, AcpIdentity)}): the user the host's security
+ * authenticated for that HTTP request, or for the WebSocket handshake. The agent handles the
+ * message with it, so a handler sees the user of the request that delivered its message. The
+ * listener decides which requests may use the connection; this class only carries the identity.
  *
  * <p>{@link #acceptInbound} may be called from several threads at once (Streamable HTTP
  * delivers one connection's POSTs on different server threads); the calls are serialized. The
@@ -106,34 +113,13 @@ public final class RemoteAcpConnection {
 	 */
 	public RemoteAcpConnection(String id, AcpJsonMapper jsonMapper, Consumer<JSONRPCMessage> outboundConsumer,
 			Consumer<Throwable> exceptionHandler) {
-		this(id, jsonMapper, outboundConsumer, exceptionHandler, null);
-	}
-
-	/**
-	 * Creates a connection bound to the user the host authenticated for the request that opened
-	 * it. The connection's transport returns {@code principal} from
-	 * {@link AcpAgentTransport#principal()}, so the agent, and an annotated agent's handler methods,
-	 * see it. The listener is the one to refuse a later request whose principal differs; this class
-	 * only carries it.
-	 * @param id the connection's id, unique among the listener's connections
-	 * @param jsonMapper the mapper the agent's transport converts params and results with
-	 * @param outboundConsumer receives every message the agent sends to the client, responses
-	 * included
-	 * @param exceptionHandler receives the connection's transport errors
-	 * @param principal the authenticated user of the request that opened the connection, or null
-	 * for an unauthenticated one
-	 * @throws IllegalArgumentException if {@code id} is empty or another argument but
-	 * {@code principal} is null
-	 */
-	public RemoteAcpConnection(String id, AcpJsonMapper jsonMapper, Consumer<JSONRPCMessage> outboundConsumer,
-			Consumer<Throwable> exceptionHandler, @Nullable Principal principal) {
 		Assert.hasText(id, "The id can not be empty");
 		Assert.notNull(jsonMapper, "The jsonMapper can not be null");
 		Assert.notNull(outboundConsumer, "The outboundConsumer can not be null");
 		Assert.notNull(exceptionHandler, "The exceptionHandler can not be null");
 		this.id = id;
 		this.jsonMapper = jsonMapper;
-		this.transport = new ConnectionTransport(outboundConsumer, exceptionHandler, principal);
+		this.transport = new ConnectionTransport(outboundConsumer, exceptionHandler);
 	}
 
 	/**
@@ -142,14 +128,6 @@ public final class RemoteAcpConnection {
 	 */
 	public String id() {
 		return id;
-	}
-
-	/**
-	 * Returns the user the connection is bound to, as given to the constructor.
-	 * @return the principal, or null for an unauthenticated connection
-	 */
-	public @Nullable Principal principal() {
-		return transport.principal();
 	}
 
 	/**
@@ -203,7 +181,25 @@ public final class RemoteAcpConnection {
 	 * queued
 	 */
 	public void acceptInbound(JSONRPCMessage message) {
-		transport.acceptInbound(message);
+		acceptInbound(message, null);
+	}
+
+	/**
+	 * Hands one message from the client to the connection's agent, with the identity of the
+	 * network request it came in, as {@link #acceptInbound(JSONRPCMessage)} does otherwise. The
+	 * agent handles the message, and every handler it calls for it, with that identity.
+	 * @param message the message from the client
+	 * @param identity the user the host authenticated for the request that delivered the message,
+	 * or null for an unauthenticated one
+	 * @throws AcpConnectionException if the connection is closing, or the message cannot be
+	 * queued
+	 */
+	public void acceptInbound(JSONRPCMessage message, @Nullable AcpIdentity identity) {
+		transport.acceptInbound(new Inbound(message, identity));
+	}
+
+	/** A message from the client and the identity of the request that delivered it. */
+	private record Inbound(JSONRPCMessage message, @Nullable AcpIdentity identity) {
 	}
 
 	/**
@@ -280,7 +276,7 @@ public final class RemoteAcpConnection {
 
 		private final Consumer<JSONRPCMessage> outboundConsumer;
 
-		private final Sinks.Many<JSONRPCMessage> inboundSink = Sinks.many().unicast().onBackpressureBuffer();
+		private final Sinks.Many<Inbound> inboundSink = Sinks.many().unicast().onBackpressureBuffer();
 
 		/*
 		 * Streamable HTTP can deliver multiple POST requests for one ACP connection on
@@ -309,18 +305,9 @@ public final class RemoteAcpConnection {
 
 		private volatile Consumer<Throwable> exceptionHandler;
 
-		private final @Nullable Principal principal;
-
-		ConnectionTransport(Consumer<JSONRPCMessage> outboundConsumer, Consumer<Throwable> exceptionHandler,
-				@Nullable Principal principal) {
+		ConnectionTransport(Consumer<JSONRPCMessage> outboundConsumer, Consumer<Throwable> exceptionHandler) {
 			this.outboundConsumer = outboundConsumer;
 			this.exceptionHandler = exceptionHandler;
-			this.principal = principal;
-		}
-
-		@Override
-		public @Nullable Principal principal() {
-			return principal;
 		}
 
 		@Override
@@ -331,7 +318,9 @@ public final class RemoteAcpConnection {
 					return Mono.error(new IllegalStateException("Already started"));
 				}
 				this.inboundSubscription = inboundSink.asFlux()
-					.flatMap(message -> Mono.just(message).transform(handler))
+					.flatMap(inbound -> Mono.just(inbound.message())
+						.transform(handler)
+						.contextWrite(AcpIdentityContext.with(inbound.identity())))
 					.doOnNext(response -> {
 						outboundConsumer.accept(response);
 					})
@@ -343,14 +332,14 @@ public final class RemoteAcpConnection {
 			});
 		}
 
-		void acceptInbound(JSONRPCMessage message) {
-			Assert.notNull(message, "The message can not be null");
+		void acceptInbound(Inbound inbound) {
+			Assert.notNull(inbound.message(), "The message can not be null");
 			if (transportClosing.get()) {
 				throw new AcpConnectionException("Remote ACP connection is closing");
 			}
 			inboundEmitLock.lock();
 			try {
-				Sinks.EmitResult result = inboundSink.tryEmitNext(message);
+				Sinks.EmitResult result = inboundSink.tryEmitNext(inbound);
 				if (result.isFailure()) {
 					throw new AcpConnectionException("Failed to enqueue inbound message: " + result);
 				}

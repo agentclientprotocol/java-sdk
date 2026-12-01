@@ -5,7 +5,6 @@
 package com.agentclientprotocol.sdk.http.server;
 
 import java.io.IOException;
-import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -16,6 +15,7 @@ import java.util.function.Consumer;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.transport.RemoteAcpConnection;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.http.server.StreamableHttpRouting.ClientRequestRoute;
@@ -52,6 +52,9 @@ final class StreamableHttpConnection {
 
 	private final RemoteAcpConnection connection;
 
+	/** The user of the request that opened the connection; null for an unauthenticated one. */
+	private final @Nullable AcpIdentity identity;
+
 	private final SseOutboundStream connectionStream;
 
 	private final StreamableHttpSessions sessions;
@@ -85,9 +88,9 @@ final class StreamableHttpConnection {
 	}
 
 	/**
-	 * Creates a connection bound to the principal of the request that opens it.
+	 * Creates a connection bound to the user of the request that opens it.
 	 * @param binding the connection's id, and the authenticated user of its {@code initialize}
-	 * request, which the agent's transport returns
+	 * request
 	 */
 	StreamableHttpConnection(ConnectionBinding binding, AcpJsonMapper jsonMapper, AcpAgentFactory agentFactory,
 			StreamableHttpRouting routing, StreamableHttpAcpAgentTransportOptions options, Owner owner) {
@@ -99,17 +102,17 @@ final class StreamableHttpConnection {
 		this.deregister = owner.deregister();
 		this.connectionStream = new SseOutboundStream(options.mailboxCapacity(), options.maxPendingSseEvents());
 		this.sessions = new StreamableHttpSessions(id, options);
-		this.connection = new RemoteAcpConnection(id, jsonMapper, this::routeAgentMessage, owner.exceptionHandler(),
-				binding.principal());
+		this.connection = new RemoteAcpConnection(id, jsonMapper, this::routeAgentMessage, owner.exceptionHandler());
+		this.identity = binding.identity();
 	}
 
 	String id() {
 		return id;
 	}
 
-	/** The user the connection is bound to: the principal of its {@code initialize} request. */
-	@Nullable Principal principal() {
-		return connection.principal();
+	/** The user the connection is bound to: the identity of its {@code initialize} request. */
+	@Nullable AcpIdentity identity() {
+		return identity;
 	}
 
 	Mono<Void> start() {
@@ -118,14 +121,18 @@ final class StreamableHttpConnection {
 
 	Mono<JSONRPCMessage> initialize(AcpSchema.JSONRPCRequest request) {
 		this.initializeRequestId = request.id();
-		connection.acceptInbound(request);
+		connection.acceptInbound(request, identity);
 		return initializeResponse.asMono().doOnSuccess(ignored -> initialized.set(true));
 	}
 
-	void acceptClientPost(JSONRPCMessage message, @Nullable String sessionHeader) {
+	/**
+	 * Delivers a message the client posted, handled as the user of the POST that carried it: each
+	 * POST's identity, with the authorities its request had, not the connection's first.
+	 */
+	void acceptClientPost(JSONRPCMessage message, @Nullable String sessionHeader, @Nullable AcpIdentity sender) {
 		if (message instanceof AcpSchema.JSONRPCResponse response) {
 			validateClientResponseScope(response, sessionHeader);
-			connection.acceptInbound(message);
+			connection.acceptInbound(message, sender);
 			return;
 		}
 
@@ -143,7 +150,7 @@ final class StreamableHttpConnection {
 		if (message instanceof AcpSchema.JSONRPCRequest request && request.id() != null && route != null) {
 			clientRequestRoutes.put(request.id(), route);
 		}
-		connection.acceptInbound(message);
+		connection.acceptInbound(message, sender);
 	}
 
 	/** Answers a message the client posted that is no valid JSON-RPC request, on the connection stream. */

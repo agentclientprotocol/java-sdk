@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
@@ -25,11 +24,12 @@ import com.agentclientprotocol.sdk.annotation.Prompt;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.transport.StreamableHttpAcpClientTransport;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
-import com.agentclientprotocol.sdk.spec.AcpSchema.JSONRPCMessage;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PermissionOption;
@@ -51,8 +51,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Who a call is for: an {@link AcpCaller} parameter receives the caller the client declared in the
- * request's {@code _meta} (null when it names none), a {@link Principal} parameter the principal of
- * the connection's transport (null in process); a permission request the prompt turn sends carries
+ * request's {@code _meta} (null when it names none), a {@link Principal} parameter the signed-in
+ * user the message came with (null when none); a permission request the prompt turn sends carries
  * the turn's caller on the wire, and the client's answer carries its own caller back.
  */
 class AcpAgentSupportCallerTest {
@@ -135,14 +135,16 @@ class AcpAgentSupportCallerTest {
 	}
 
 	@Test
-	void aHandlerReceivesThePrincipalOfItsTransport() {
+	void aHandlerReceivesTheSignedInUserTheMessageCameWith() {
 		CallerAgent bean = new CallerAgent();
-		Principal carol = () -> "carol";
-		client = inProcess(bean, transport -> new PrincipalTransport(transport, carol));
+		client = inProcess(bean, transport -> transport);
 
-		client.newSession(new NewSessionRequest("/w", List.of())).block(TIMEOUT);
+		client.newSession(new NewSessionRequest("/w", List.of()))
+			.contextWrite(AcpIdentityContext.with(AcpIdentity.of("carol")))
+			.block(TIMEOUT);
 
-		assertThat(bean.calls).containsExactly("new:-:carol");
+		// The client derives carol's caller from her identity, and the agent sees both.
+		assertThat(bean.calls).containsExactly("new:carol/null/{}:carol");
 	}
 
 	/** Bob's turn asks; Alice, a supervisor, answers; the handler learns both, over HTTP and JSON. */
@@ -207,9 +209,15 @@ class AcpAgentSupportCallerTest {
 		assertThat(context(new PromptRequest("s1", List.of())).getCaller()).isEmpty();
 
 		Principal dave = () -> "dave";
-		assertThat(AcpInvocationContext.builder().acpMethod("m").request("r").principal(dave).build().getPrincipal())
-			.containsSame(dave);
+		AcpInvocationContext withDave = AcpInvocationContext.builder()
+			.acpMethod("m")
+			.request("r")
+			.identity(AcpIdentity.of(dave))
+			.build();
+		assertThat(withDave.getPrincipal()).containsSame(dave);
+		assertThat(withDave.getIdentity()).contains(AcpIdentity.of("dave"));
 		assertThat(context("r").getPrincipal()).isEmpty();
+		assertThat(context("r").getIdentity()).isEmpty();
 	}
 
 	record OwnParams(Map<String, Object> meta) {
@@ -229,60 +237,6 @@ class AcpAgentSupportCallerTest {
 		AcpAsyncClient inProcess = AcpClient.async(pair.clientTransport()).requestTimeout(TIMEOUT).build();
 		inProcess.initialize().block(TIMEOUT);
 		return inProcess;
-	}
-
-	/** An agent transport whose host authenticated a principal, as a network listener's is. */
-	private static final class PrincipalTransport implements AcpAgentTransport {
-
-		private final AcpAgentTransport delegate;
-
-		private final Principal principal;
-
-		PrincipalTransport(AcpAgentTransport delegate, Principal principal) {
-			this.delegate = delegate;
-			this.principal = principal;
-		}
-
-		@Override
-		public Principal principal() {
-			return principal;
-		}
-
-		@Override
-		public Mono<Void> start(Function<Mono<JSONRPCMessage>, Mono<JSONRPCMessage>> handler) {
-			return delegate.start(handler);
-		}
-
-		@Override
-		public void setExceptionHandler(Consumer<Throwable> handler) {
-			delegate.setExceptionHandler(handler);
-		}
-
-		@Override
-		public Mono<Void> awaitTermination() {
-			return delegate.awaitTermination();
-		}
-
-		@Override
-		public Mono<Void> closeGracefully() {
-			return delegate.closeGracefully();
-		}
-
-		@Override
-		public Mono<Void> sendMessage(JSONRPCMessage message) {
-			return delegate.sendMessage(message);
-		}
-
-		@Override
-		public <T> T unmarshalFrom(Object data, TypeRef<T> typeRef) {
-			return delegate.unmarshalFrom(data, typeRef);
-		}
-
-		@Override
-		public List<Integer> protocolVersions() {
-			return delegate.protocolVersions();
-		}
-
 	}
 
 }

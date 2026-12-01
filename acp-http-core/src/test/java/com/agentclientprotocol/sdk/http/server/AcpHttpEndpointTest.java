@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -27,6 +28,8 @@ import ch.qos.logback.core.read.ListAppender;
 import com.agentclientprotocol.sdk.agent.AcpAgent;
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import org.jspecify.annotations.Nullable;
@@ -296,20 +299,20 @@ class AcpHttpEndpointTest {
 	}
 
 	/**
-	 * A connection is bound to the principal of its initialize: the agent's transport carries it,
-	 * a request of the same user (by name) is served, and a request of another user, or of no user,
-	 * is refused 403 without being delivered, opening a stream or closing the connection.
+	 * A connection is bound to the identity of its initialize: a request of the same user (by
+	 * subject, on another Principal instance) is served, and a request of another user, or of no
+	 * user, is refused 403 without being delivered, opening a stream or closing the connection.
+	 * Each delivered message is handled with its own request's identity.
 	 */
 	@Test
-	void aConnectionIsBoundToThePrincipalOfItsInitialize() {
-		List<String> principals = new CopyOnWriteArrayList<>();
-		List<String> sessionsOpened = new CopyOnWriteArrayList<>();
-		AcpHttpEndpoint bound = recordingEndpoint(principals, sessionsOpened);
+	void aConnectionIsBoundToTheIdentityOfItsInitialize() {
+		List<String> seen = new CopyOnWriteArrayList<>();
+		AcpHttpEndpoint bound = recordingEndpoint(seen, AcpIdentity::of);
 		try {
 			AcpHttpReply initialized = bound.handle(post("application/json", INITIALIZE).as("alice")).block(TIMEOUT);
 			assertThat(initialized.status()).isEqualTo(200);
 			String connection = initialized.headers().get("Acp-Connection-Id");
-			assertThat(principals).containsExactly("alice");
+			assertThat(seen).containsExactly("initialize@alice");
 
 			assertThat(bound.handle(newSession(connection, "/bob").as("bob")).block(TIMEOUT).status()).isEqualTo(403);
 			assertThat(bound.handle(newSession(connection, "/anonymous").as(null)).block(TIMEOUT).status())
@@ -322,14 +325,45 @@ class AcpHttpEndpointTest {
 				.status()).isEqualTo(403);
 			assertThat(bound.activeConnectionCount()).isEqualTo(1);
 
-			// The same user, by name, on another Principal instance, is served.
+			// The same user, on another Principal instance, is served, and handled as that user.
 			assertThat(bound.handle(newSession(connection, "/alice").as("alice")).block(TIMEOUT).status())
 				.isEqualTo(202);
-			awaitTrue(() -> sessionsOpened.contains("/alice"));
+			awaitTrue(() -> seen.contains("/alice@alice"));
 			assertThat(bound.handle(new FakeExchange("DELETE").header("Acp-Connection-Id", connection).as("alice"))
 				.block(TIMEOUT)
 				.status()).isEqualTo(202);
-			assertThat(sessionsOpened).containsExactly("/alice");
+			assertThat(seen).containsExactly("initialize@alice", "/alice@alice");
+		}
+		finally {
+			bound.closeGracefully().block(TIMEOUT);
+		}
+	}
+
+	/**
+	 * With a framework's mapping, the binding compares issuer and subject, not names: the same name
+	 * from another issuer is another user. Each POST's identity is its own, with the authorities
+	 * of the request that delivered it.
+	 */
+	@Test
+	void theBindingComparesIssuerAndSubjectAndEachPostCarriesItsOwnAuthorities() {
+		List<String> seen = new CopyOnWriteArrayList<>();
+		// "issuer|subject|authority" principals, as a token-based host would map them.
+		Function<Principal, AcpIdentity> tokens = principal -> {
+			String[] parts = principal.getName().split("\\|");
+			return new AcpIdentity(parts[1], parts[0], List.of(parts[2]), principal);
+		};
+		AcpHttpEndpoint bound = recordingEndpoint(seen, tokens);
+		try {
+			AcpHttpReply initialized = bound.handle(post("application/json", INITIALIZE).as("idp-a|alice|READ"))
+				.block(TIMEOUT);
+			String connection = initialized.headers().get("Acp-Connection-Id");
+
+			assertThat(bound.handle(newSession(connection, "/other-issuer").as("idp-b|alice|READ")).block(TIMEOUT)
+				.status()).isEqualTo(403);
+			assertThat(bound.handle(newSession(connection, "/refreshed").as("idp-a|alice|WRITE")).block(TIMEOUT)
+				.status()).isEqualTo(202);
+			awaitTrue(() -> seen.contains("/refreshed@alice[WRITE]"));
+			assertThat(seen).containsExactly("initialize@alice[READ]", "/refreshed@alice[WRITE]");
 		}
 		finally {
 			bound.closeGracefully().block(TIMEOUT);
@@ -338,19 +372,18 @@ class AcpHttpEndpointTest {
 
 	@Test
 	void anUnauthenticatedConnectionRefusesAnAuthenticatedRequest() {
-		List<String> principals = new CopyOnWriteArrayList<>();
-		List<String> sessionsOpened = new CopyOnWriteArrayList<>();
-		AcpHttpEndpoint bound = recordingEndpoint(principals, sessionsOpened);
+		List<String> seen = new CopyOnWriteArrayList<>();
+		AcpHttpEndpoint bound = recordingEndpoint(seen, AcpIdentity::of);
 		try {
 			AcpHttpReply initialized = bound.handle(post("application/json", INITIALIZE)).block(TIMEOUT);
 			String connection = initialized.headers().get("Acp-Connection-Id");
-			assertThat(principals).containsExactly("<none>");
+			assertThat(seen).containsExactly("initialize@<none>");
 
 			assertThat(bound.handle(newSession(connection, "/alice").as("alice")).block(TIMEOUT).status())
 				.isEqualTo(403);
 			assertThat(bound.handle(newSession(connection, "/anonymous")).block(TIMEOUT).status()).isEqualTo(202);
-			awaitTrue(() -> sessionsOpened.contains("/anonymous"));
-			assertThat(sessionsOpened).containsExactly("/anonymous");
+			awaitTrue(() -> seen.contains("/anonymous@<none>"));
+			assertThat(seen).containsExactly("initialize@<none>", "/anonymous@<none>");
 		}
 		finally {
 			bound.closeGracefully().block(TIMEOUT);
@@ -358,9 +391,9 @@ class AcpHttpEndpointTest {
 	}
 
 	@Test
-	void aWebSocketConnectionCarriesThePrincipalOfItsHandshake() {
-		List<String> principals = new CopyOnWriteArrayList<>();
-		AcpHttpEndpoint bound = recordingEndpoint(principals, new CopyOnWriteArrayList<>());
+	void everyFrameOfAWebSocketCarriesTheIdentityOfItsHandshake() {
+		List<String> seen = new CopyOnWriteArrayList<>();
+		AcpHttpEndpoint bound = recordingEndpoint(seen, AcpIdentity::of);
 		try {
 			AcpWsHandshake.Accepted accepted = (AcpWsHandshake.Accepted) bound
 				.webSocketHandshake(new FakeExchange("GET").header("Upgrade", "websocket").as("alice"));
@@ -368,8 +401,11 @@ class AcpHttpEndpointTest {
 			socket.handler = accepted.open(socket);
 			socket.handler.onText(INITIALIZE);
 			awaitTrue(() -> socket.sent.size() == 1);
+			socket.handler.onText("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\","
+					+ "\"params\":{\"cwd\":\"/ws\",\"mcpServers\":[]}}");
+			awaitTrue(() -> socket.sent.size() == 2);
 
-			assertThat(principals).containsExactly("alice");
+			assertThat(seen).containsExactly("initialize@alice", "/ws@alice");
 			socket.handler.onClose(1000, "bye");
 		}
 		finally {
@@ -378,31 +414,30 @@ class AcpHttpEndpointTest {
 	}
 
 	/**
-	 * An endpoint whose agents record their transport's principal on creation, and the cwd of each
-	 * session they open.
+	 * An endpoint whose agents record the identity each message was handled with: its subject (and
+	 * authorities when it has any), after the initialize or the cwd of a new session.
 	 */
-	private static AcpHttpEndpoint recordingEndpoint(List<String> principals, List<String> sessionsOpened) {
-		return AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), AcpAgentFactory.async(transport -> {
-			Principal principal = transport.principal();
-			principals.add(principal != null ? principal.getName() : "<none>");
-			return AcpAgent.async(transport)
-				.initializeHandler(request -> Mono.just(AcpSchema.InitializeResponse.ok()))
-				.newSessionHandler(request -> {
-					sessionsOpened.add(request.cwd());
-					return Mono.just(new AcpSchema.NewSessionResponse("s" + request.cwd(), null, null));
-				})
-				.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
-				.build();
-		}), StreamableHttpAcpAgentTransportOptions.defaults());
+	private static AcpHttpEndpoint recordingEndpoint(List<String> seen,
+			Function<Principal, AcpIdentity> identities) {
+		return AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), AcpAgentFactory.async(transport -> AcpAgent
+			.async(transport)
+			.initializeHandler(request -> Mono.deferContextual(ctx -> {
+				seen.add("initialize@" + describe(ctx));
+				return Mono.just(AcpSchema.InitializeResponse.ok());
+			}))
+			.newSessionHandler(request -> Mono.deferContextual(ctx -> {
+				seen.add(request.cwd() + "@" + describe(ctx));
+				return Mono.just(new AcpSchema.NewSessionResponse("s" + request.cwd(), null, null));
+			}))
+			.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
+			.build()), StreamableHttpAcpAgentTransportOptions.defaults(), identities);
 	}
 
-	@Test
-	void principalsAreTheSameByNameAndAbsenceDiffersFromPresence() {
-		assertThat(DefaultAcpHttpEndpoint.samePrincipal(null, null)).isTrue();
-		assertThat(DefaultAcpHttpEndpoint.samePrincipal(() -> "alice", () -> "alice")).isTrue();
-		assertThat(DefaultAcpHttpEndpoint.samePrincipal(() -> "alice", () -> "bob")).isFalse();
-		assertThat(DefaultAcpHttpEndpoint.samePrincipal(() -> "alice", null)).isFalse();
-		assertThat(DefaultAcpHttpEndpoint.samePrincipal(null, () -> "alice")).isFalse();
+	private static String describe(reactor.util.context.ContextView context) {
+		return AcpIdentityContext.read(context)
+			.map(identity -> identity.subject()
+					+ (identity.authorities().isEmpty() ? "" : identity.authorities().toString()))
+			.orElse("<none>");
 	}
 
 	private static FakeExchange newSession(String connection, String cwd) {
@@ -455,7 +490,7 @@ class AcpHttpEndpointTest {
 		}
 
 		FakeExchange as(@Nullable String user) {
-			// A new instance each time: the endpoint compares principals by name.
+			// A new instance each time: the endpoint compares identities, not instances.
 			this.principal = (user != null) ? () -> user : null;
 			return this;
 		}

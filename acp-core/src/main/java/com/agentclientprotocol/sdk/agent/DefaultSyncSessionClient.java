@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.agent;
 
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.spec.SyncCalls;
@@ -34,6 +35,18 @@ final class DefaultSyncSessionClient implements SyncSessionClient {
 	@Override
 	public AcpSchema.RequestPermissionResponse requestPermission(AcpSchema.RequestPermissionRequest request) {
 		return SyncBlocking.awaitResponse(client.requestPermission(request));
+	}
+
+	@Override
+	public Attributed<AcpSchema.RequestPermissionResponse> requestPermissionAttributed(
+			AcpSchema.RequestPermissionRequest request) {
+		return SyncBlocking.awaitResponse(client.requestPermissionAttributed(request));
+	}
+
+	@Override
+	public Attributed<AcpSchema.CreateElicitationResponse> createElicitationAttributed(
+			AcpSchema.CreateElicitationRequest request) {
+		return SyncBlocking.awaitResponse(client.createElicitationAttributed(request));
 	}
 
 	@Override

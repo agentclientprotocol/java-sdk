@@ -15,6 +15,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
+import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.util.AcpSchedulers;
 import com.agentclientprotocol.sdk.util.Assert;
 import com.agentclientprotocol.sdk.util.HandlerFailures;
@@ -38,7 +42,16 @@ import reactor.core.publisher.Mono;
  * <li>Transport layer abstraction</li>
  * <li>Single-turn enforcement (only one prompt active at a time per session; a turn ends
  * with its prompt's response, also after {@code session/cancel})</li>
+ * <li>Session ownership: the identity of the request that created a session is recorded, and an
+ * {@link AcpSessionOwners} check runs before every session-scoped request and
+ * {@code session/cancel}</li>
  * </ul>
+ *
+ * <p>
+ * Each inbound message is handled with the {@link AcpIdentity} its transport carried beside it in
+ * the Reactor context ({@link AcpIdentityContext}), and only that one: an in-process or HTTP
+ * transport supplies it, stdio none. Handlers read it from their subscription's context.
+ * </p>
  *
  * <p>
  * This is the agent-side session that receives requests from clients (initialize,
@@ -69,6 +82,9 @@ public class AcpAgentSession implements AcpSession {
 
 	/** The notification methods without a handler already logged at WARN on this session. */
 	private final UnhandledNotifications unhandledNotifications = new UnhandledNotifications();
+
+	/** Session ownership: who created each session, and who may act on it. */
+	private final SessionGuard sessionGuard;
 
 	/** Single-turn enforcement: the active prompt of each logical ACP sessionId. */
 	private final ActivePrompts activePrompts = new ActivePrompts();
@@ -143,28 +159,58 @@ public class AcpAgentSession implements AcpSession {
 	public AcpAgentSession(Duration requestTimeout, AcpAgentTransport transport,
 			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
 			PromptTimeouts promptTimeouts) {
-		this(requestTimeout, transport, requestHandlers, notificationHandlers, promptTimeouts, AcpSchedulers::after);
+		this(requestTimeout, transport, requestHandlers, notificationHandlers, promptTimeouts, new AcpSessionOwners());
+	}
+
+	/**
+	 * Creates a new AcpAgentSession with the specified configuration, handlers and session
+	 * ownership.
+	 * @param requestTimeout Duration to wait for responses
+	 * @param transport Transport implementation for message exchange
+	 * @param requestHandlers Map of method names to request handlers
+	 * @param notificationHandlers Map of method names to notification handlers
+	 * @param promptTimeouts when the session answers a prompt its handler has not: the cancel
+	 * grace period and the maximum prompt duration
+	 * @param sessionOwners where the creator of each session is recorded, which agents built by one
+	 * factory share, and the check asked before every session-scoped request and
+	 * {@code session/cancel}
+	 */
+	public AcpAgentSession(Duration requestTimeout, AcpAgentTransport transport,
+			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
+			PromptTimeouts promptTimeouts, AcpSessionOwners sessionOwners) {
+		this(requestTimeout, transport, requestHandlers, notificationHandlers,
+				deadlines(promptTimeouts, AcpSchedulers::after), new SessionGuard(sessionOwners));
 	}
 
 	/** As above, with the timer the prompt deadlines run on (a virtual-time one in tests). */
 	AcpAgentSession(Duration requestTimeout, AcpAgentTransport transport,
 			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
 			PromptTimeouts promptTimeouts, Function<Duration, Mono<?>> timer) {
+		this(requestTimeout, transport, requestHandlers, notificationHandlers, deadlines(promptTimeouts, timer),
+				new SessionGuard(new AcpSessionOwners()));
+	}
+
+	private AcpAgentSession(Duration requestTimeout, AcpAgentTransport transport,
+			Map<String, RequestHandler<?>> requestHandlers, Map<String, NotificationHandler> notificationHandlers,
+			PromptDeadlines promptDeadlines, SessionGuard sessionGuard) {
 
 		Assert.notNull(requestTimeout, "The requestTimeout can not be null");
-		Assert.notNull(promptTimeouts, "The promptTimeouts can not be null");
 		Assert.notNull(transport, "The transport can not be null");
 		Assert.notNull(requestHandlers, "The requestHandlers can not be null");
 		Assert.notNull(notificationHandlers, "The notificationHandlers can not be null");
 
 		this.transport = transport;
-		this.promptDeadlines = new PromptDeadlines(promptTimeouts, timer);
+		this.sessionGuard = sessionGuard;
+		this.promptDeadlines = promptDeadlines;
 		this.outbound = new OutboundMessages(transport, requestTimeout, () -> this.startFailure,
 				AcpAgentSession::notStarted, "client");
 		this.requestHandlers.putAll(requestHandlers);
 		this.notificationHandlers.putAll(notificationHandlers);
 
-		this.transport.start(mono -> mono.flatMap(this::handle)).subscribe(v -> {
+		// The identity is the one the transport wrote into the message's context, and no other.
+		this.transport.start(mono -> mono.flatMap(message -> Mono
+			.deferContextual(ctx -> handle(message, AcpIdentityContext.read(ctx).orElse(null)))))
+			.subscribe(v -> {
 		}, this::onStartFailure);
 
 		// A transport that refuses synchronously (every transport does when asked to start
@@ -174,6 +220,12 @@ public class AcpAgentSession implements AcpSession {
 			// A refusal to start at all (a reused transport) is a misuse, not a lost connection.
 			throw new IllegalStateException("ACP agent transport is not started: " + failure.getMessage(), failure);
 		}
+	}
+
+	/** The deadlines of the prompt timeouts, which must be given. */
+	private static PromptDeadlines deadlines(PromptTimeouts promptTimeouts, Function<Duration, Mono<?>> timer) {
+		Assert.notNull(promptTimeouts, "The promptTimeouts can not be null");
+		return new PromptDeadlines(promptTimeouts, timer);
 	}
 
 	private void onStartFailure(Throwable error) {
@@ -198,11 +250,12 @@ public class AcpAgentSession implements AcpSession {
 	/**
 	 * Handles an incoming JSON-RPC message and returns an optional response message.
 	 * @param message The incoming message
+	 * @param identity who the transport says the message is from, or null
 	 * @return A Mono containing the response message, or empty for notifications
 	 */
-	private Mono<AcpSchema.JSONRPCMessage> handle(AcpSchema.JSONRPCMessage message) {
+	private Mono<AcpSchema.JSONRPCMessage> handle(AcpSchema.JSONRPCMessage message, @Nullable AcpIdentity identity) {
 		if (message instanceof AcpSchema.JSONRPCResponse response) {
-			this.outbound.complete(response);
+			this.outbound.complete(response, identity);
 			return Mono.empty();
 		}
 		if (message instanceof AcpSchema.JSONRPCRequest request) {
@@ -211,13 +264,13 @@ public class AcpAgentSession implements AcpSession {
 			// The whole answer is tracked, so a $/cancel_request races it inside one Mono.
 			AtomicReference<ActivePrompts.@Nullable Turn> promptTurn = new AtomicReference<>();
 			return Mono.from(this.inbound
-				.track(request, handleIncomingRequest(request, promptTurn),
+				.track(request, handleIncomingRequest(request, promptTurn, identity),
 						() -> whenCancelled(request, promptTurn.get()))
 				.onErrorResume(error -> Mono.just(InboundMessages.error(request, error))));
 		}
 		if (message instanceof AcpSchema.JSONRPCNotification notification) {
 			logger.debug("Received notification method={}", notification.method());
-			return handleIncomingNotification(notification).then(Mono.empty());
+			return handleIncomingNotification(notification, identity).then(Mono.empty());
 		}
 		logger.warn("Received unknown message type: {}", message.getClass().getName());
 		return Mono.empty();
@@ -230,13 +283,21 @@ public class AcpAgentSession implements AcpSession {
 	 * @return A Mono containing the JSON-RPC response
 	 */
 	private Mono<AcpSchema.JSONRPCResponse> handleIncomingRequest(AcpSchema.JSONRPCRequest request,
-			AtomicReference<ActivePrompts.@Nullable Turn> promptTurn) {
+			AtomicReference<ActivePrompts.@Nullable Turn> promptTurn, @Nullable AcpIdentity identity) {
 		return Mono.defer(() -> {
 			var handler = this.requestHandlers.get(request.method());
 			if (handler == null) {
 				MethodNotFoundError error = getMethodNotFoundError(request.method());
 				return Mono.just(InboundMessages.error(request, AcpErrorCodes.METHOD_NOT_FOUND, error.message(),
 						error.data()));
+			}
+
+			// Session ownership, before anything else is done for the request: a session the
+			// caller may not use reads as one that does not exist.
+			String denied = this.sessionGuard.denied(request.method(), request.params(), identity);
+			if (denied != null) {
+				return Mono.just(InboundMessages.error(request, AcpErrorCodes.RESOURCE_NOT_FOUND,
+						AcpErrorCodes.getDescription(AcpErrorCodes.RESOURCE_NOT_FOUND), Map.of("sessionId", denied)));
 			}
 
 			// Single-turn enforcement for session/prompt requests
@@ -270,6 +331,7 @@ public class AcpAgentSession implements AcpSession {
 			Mono<AcpSchema.JSONRPCResponse> response = InboundMessages
 				.requireResult(HandlerFailures.invoke(() -> handler.handle(InboundMessages.paramsOrEmpty(request.params()))),
 						request.method())
+				.doOnNext(result -> this.sessionGuard.answered(request.method(), request.params(), result, identity))
 				.map(result -> InboundMessages.result(request, result));
 			if (AcpSchema.METHOD_SESSION_CLOSE.equals(request.method())) {
 				return cancelOngoingWork(extractSessionId(request.params())).then(response);
@@ -383,11 +445,18 @@ public class AcpAgentSession implements AcpSession {
 	 * @param notification The incoming JSON-RPC notification
 	 * @return A Mono that completes when the notification is processed
 	 */
-	private Mono<Void> handleIncomingNotification(AcpSchema.JSONRPCNotification notification) {
+	private Mono<Void> handleIncomingNotification(AcpSchema.JSONRPCNotification notification,
+			@Nullable AcpIdentity identity) {
 		return Mono.defer(() -> {
 			// $/cancel_request: answered by the session itself, never by a handler
 			if (AcpSchema.METHOD_CANCEL_REQUEST.equals(notification.method())) {
 				this.inbound.cancel(notification);
+				return Mono.empty();
+			}
+
+			// A session notification for a session the sender may not use is dropped (logged by
+			// the guard): a notification has no answer to carry the refusal.
+			if (this.sessionGuard.denied(notification.method(), notification.params(), identity) != null) {
 				return Mono.empty();
 			}
 
@@ -414,6 +483,24 @@ public class AcpAgentSession implements AcpSession {
 	@Override
 	public <T> Mono<T> sendRequest(String method, Object requestParams, TypeRef<T> typeRef) {
 		return this.outbound.sendRequest(method, requestParams, typeRef);
+	}
+
+	/**
+	 * Sends a JSON-RPC request to the client as
+	 * {@link #sendRequest(String, Object, TypeRef, Duration)} does, and emits the result with the
+	 * identity the client's transport carried beside its response: in process, the user who
+	 * answered (see {@code AcpReply}); null over stdio and when the answer was not attributed.
+	 * @param <T> the type of the expected response
+	 * @param method the name of the method to call on the client
+	 * @param requestParams the parameters to send with the request
+	 * @param typeRef the TypeReference describing the expected response type
+	 * @param timeout how long to wait for the response; {@code null} waits until it arrives
+	 * @return a Mono emitting the result and who gave it; an error response fails it with
+	 * {@link AcpError}
+	 */
+	public <T> Mono<Attributed<T>> sendRequestAttributed(String method, Object requestParams, TypeRef<T> typeRef,
+			@Nullable Duration timeout) {
+		return this.outbound.sendRequestAttributed(method, requestParams, typeRef, timeout);
 	}
 
 	/**
