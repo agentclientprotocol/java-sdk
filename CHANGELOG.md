@@ -233,7 +233,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inheritable state, such as Spring's inheritable `RequestContextHolder` or `LocaleContextHolder`; before, a handler
   thread inherited the sending thread's. It starts when the receiving side starts, ends after ten idle seconds, and
   ends with the connection. A send still returns without waiting for the receiver; it now also returns before the
-  message is delivered. The security adapters still clear propagated state for each handler.
+  message is delivered. The security adapters still clear propagated state for each handler. On JDK 21 and later the delivery threads are virtual threads (still inheriting no thread-locals);
+  on 17 they are daemon platform threads.
 - **Quarkus: a handler never joins its caller's JTA transaction.** The default handler executor
   (`quarkus.acp.handler-executor=managed`) propagated every MicroProfile context of the thread that handed it the
   message, the transaction among them. In process, a prompt sent from a `@Transactional` method ran its handler in

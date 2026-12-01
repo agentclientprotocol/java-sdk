@@ -25,7 +25,13 @@ import org.jspecify.annotations.Nullable;
 public final class VirtualThreads {
 
 	/** {@code Thread.ofVirtual().name(String).factory()}, or null before JDK 21. */
-	private static final @Nullable MethodHandle NAMED_FACTORY = namedFactory();
+	private static final @Nullable MethodHandle NAMED_FACTORY = namedFactory(true);
+
+	/**
+	 * {@code Thread.ofVirtual().name(String).inheritInheritableThreadLocals(false).factory()}, or
+	 * null before JDK 21.
+	 */
+	private static final @Nullable MethodHandle ISOLATED_FACTORY = namedFactory(false);
 
 	private static final @Nullable MethodHandle IS_VIRTUAL = isVirtualHandle();
 
@@ -100,6 +106,35 @@ public final class VirtualThreads {
 	}
 
 	/**
+	 * Returns a factory of threads named {@code name} that inherit no
+	 * {@link InheritableThreadLocal} from the thread that creates them: virtual threads on JDK 21
+	 * and later, else daemon platform threads. For a thread the SDK starts on whichever caller's
+	 * thread happens to need it, which must not carry that caller's inheritable state into the
+	 * work of others.
+	 * @param name the name of every thread the factory makes
+	 * @return the factory
+	 */
+	public static ThreadFactory isolatedFactoryOrDaemon(String name) {
+		return isolatedFactoryOrDaemon(ISOLATED_FACTORY, name);
+	}
+
+	static ThreadFactory isolatedFactoryOrDaemon(@Nullable MethodHandle isolatedFactory, String name) {
+		if (isolatedFactory != null) {
+			try {
+				return (ThreadFactory) isolatedFactory.invoke(name);
+			}
+			catch (Throwable e) {
+				// Fall through to platform threads.
+			}
+		}
+		return runnable -> {
+			Thread thread = new Thread(null, runnable, name, 0, false);
+			thread.setDaemon(true);
+			return thread;
+		};
+	}
+
+	/**
 	 * Returns an executor that starts a virtual thread named {@code name} for each task, as
 	 * {@code Executors.newVirtualThreadPerTaskExecutor()} does, on JDK 21 and later; null
 	 * before. Shutting it down interrupts its running tasks on {@code shutdownNow()}.
@@ -134,7 +169,11 @@ public final class VirtualThreads {
 		}
 	}
 
-	private static @Nullable MethodHandle namedFactory() {
+	/**
+	 * {@code name -> Thread.ofVirtual().name(name)[.inheritInheritableThreadLocals(false)].factory()},
+	 * or null before JDK 21.
+	 */
+	private static @Nullable MethodHandle namedFactory(boolean inheritThreadLocals) {
 		try {
 			MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 			Class<?> builder = Class.forName("java.lang.Thread$Builder");
@@ -142,8 +181,13 @@ public final class VirtualThreads {
 			MethodHandle create = lookup.findStatic(Thread.class, "ofVirtual", MethodType.methodType(ofVirtual));
 			MethodHandle name = lookup.findVirtual(ofVirtual, "name", MethodType.methodType(ofVirtual, String.class));
 			MethodHandle factory = lookup.findVirtual(builder, "factory", MethodType.methodType(ThreadFactory.class));
-			// name -> Thread.ofVirtual().name(name).factory()
+			// name -> Thread.ofVirtual().name(name)
 			MethodHandle named = MethodHandles.collectArguments(name, 0, create);
+			if (!inheritThreadLocals) {
+				MethodHandle inherit = lookup.findVirtual(ofVirtual, "inheritInheritableThreadLocals",
+						MethodType.methodType(ofVirtual, boolean.class));
+				named = MethodHandles.filterReturnValue(named, MethodHandles.insertArguments(inherit, 1, false));
+			}
 			return MethodHandles.filterReturnValue(named,
 					factory.asType(MethodType.methodType(ThreadFactory.class, ofVirtual)));
 		}

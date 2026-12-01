@@ -26,6 +26,8 @@ class VirtualThreadsTest {
 
 	private static final boolean JDK_21 = Runtime.version().feature() >= 21;
 
+	private static final InheritableThreadLocal<String> INHERITABLE = new InheritableThreadLocal<>();
+
 	@Test
 	void supportedExactlyOnJdk21AndLater() {
 		assertThat(VirtualThreads.isSupported()).isEqualTo(JDK_21);
@@ -41,6 +43,59 @@ class VirtualThreadsTest {
 		assertThat(current.getName()).isEqualTo("acp-test-vt");
 		assertThat(current.isDaemon()).isTrue();
 		assertThat(VirtualThreads.isVirtual(current)).isEqualTo(JDK_21);
+	}
+
+	@Test
+	void theIsolatedFactoryMakesNamedVirtualThreadsOnJdk21ThatInheritNothing() throws Exception {
+		Thread current = runOnNewThreadMadeWhileInheritableStateIsSet(
+				VirtualThreads.isolatedFactoryOrDaemon("acp-test-isolated"));
+		assertThat(current.getName()).isEqualTo("acp-test-isolated");
+		assertThat(current.isDaemon()).isTrue();
+		assertThat(VirtualThreads.isVirtual(current)).isEqualTo(JDK_21);
+	}
+
+	@Test
+	void theIsolatedFactoryWithoutAHandleMakesDaemonThreadsThatInheritNothing() throws Exception {
+		Thread current = runOnNewThreadMadeWhileInheritableStateIsSet(
+				VirtualThreads.isolatedFactoryOrDaemon(null, "acp-test-isolated-daemon"));
+		assertThat(current.getName()).isEqualTo("acp-test-isolated-daemon");
+		assertThat(current.isDaemon()).isTrue();
+		assertThat(VirtualThreads.isVirtual(current)).isFalse();
+	}
+
+	@Test
+	void theIsolatedFactoryUsesItsHandleAndFallsBackWhenItFails() throws Exception {
+		ThreadFactory named = VirtualThreads.isolatedFactoryOrDaemon(
+				handle("namedFactory", ThreadFactory.class, String.class), "acp-test-isolated-named");
+		assertThat(named.newThread(() -> {
+		}).getName()).isEqualTo("stand-in acp-test-isolated-named");
+
+		Thread fallback = runOnNewThreadMadeWhileInheritableStateIsSet(VirtualThreads.isolatedFactoryOrDaemon(
+				handle("failingFactory", ThreadFactory.class, String.class), "acp-test-isolated-fallback"));
+		assertThat(fallback.getName()).isEqualTo("acp-test-isolated-fallback");
+		assertThat(VirtualThreads.isVirtual(fallback)).isFalse();
+	}
+
+	/**
+	 * Makes and runs a thread while the making thread holds an inheritable value, and asserts the
+	 * new thread saw none of it.
+	 */
+	private static Thread runOnNewThreadMadeWhileInheritableStateIsSet(ThreadFactory factory) throws Exception {
+		CompletableFuture<Thread> ran = new CompletableFuture<>();
+		CompletableFuture<String> seen = new CompletableFuture<>();
+		INHERITABLE.set("caller");
+		try {
+			Thread thread = factory.newThread(() -> {
+				seen.complete(String.valueOf(INHERITABLE.get()));
+				ran.complete(Thread.currentThread());
+			});
+			thread.start();
+		}
+		finally {
+			INHERITABLE.remove();
+		}
+		assertThat(seen.get(5, TimeUnit.SECONDS)).isEqualTo("null");
+		return ran.get(5, TimeUnit.SECONDS);
 	}
 
 	@Test

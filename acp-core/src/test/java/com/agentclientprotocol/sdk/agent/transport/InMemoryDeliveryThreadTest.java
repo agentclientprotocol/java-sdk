@@ -18,6 +18,7 @@ import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
+import com.agentclientprotocol.sdk.util.VirtualThreads;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -272,6 +273,9 @@ class InMemoryDeliveryThreadTest {
 		Thread clientThread = awaitSet(clientInbound);
 		assertThat(agentThread.getName()).startsWith("acp-in-memory-agent-inbound");
 		assertThat(clientThread.getName()).startsWith("acp-in-memory-client-inbound");
+		// Virtual threads where the JDK has them, platform daemon threads on 17.
+		assertThat(VirtualThreads.isVirtual(agentThread)).isEqualTo(Runtime.version().feature() >= 21);
+		assertThat(VirtualThreads.isVirtual(clientThread)).isEqualTo(Runtime.version().feature() >= 21);
 		assertThat(agentThread.isDaemon()).isTrue();
 		assertThat(clientThread.isDaemon()).isTrue();
 

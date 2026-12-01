@@ -11,6 +11,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.agentclientprotocol.sdk.util.VirtualThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
@@ -92,7 +93,8 @@ final class InMemoryChannel<T> {
 	}
 
 	/**
-	 * Makes the delivery threads: daemon threads of the given name that inherit no
+	 * Makes the delivery threads: virtual threads on JDK 21 and later, else daemon threads, of the
+	 * given name, that inherit no
 	 * {@link InheritableThreadLocal}. A delivery thread is created on whichever thread subscribes
 	 * or sends after an idle spell, and must not carry that thread's inheritable state into every
 	 * later delivery, nor into the handler threads created from it.
@@ -100,11 +102,7 @@ final class InMemoryChannel<T> {
 	 * @return the thread factory
 	 */
 	static ThreadFactory deliveryThreads(String threadName) {
-		return task -> {
-			Thread thread = new Thread(null, task, threadName, 0, false);
-			thread.setDaemon(true);
-			return thread;
-		};
+		return VirtualThreads.isolatedFactoryOrDaemon(threadName);
 	}
 
 	/**
