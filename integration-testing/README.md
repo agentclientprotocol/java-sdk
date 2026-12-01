@@ -186,7 +186,7 @@ the commit being released (`framework-smoke.yml`, or the local command below), n
 |---|---|---|---|
 | Spring Boot 4.1 | stdio (`spring.main.keep-alive=true`), HTTP and WebSocket (the SDK servlet, `acp-http-servlet`, on `server.port` in a servlet web application) | HTTP | [programs/spring](programs/spring) |
 | Spring Boot 4.1, WebFlux (`spring-webflux`) | HTTP and WebSocket (the SDK's WebFlux host, `acp-http-webflux`, routed on `server.port` by Reactor Netty in a reactive web application) | none | [programs/spring](programs/spring), `--web reactive` |
-| Micronaut 4 | stdio, HTTP, WebSocket (the SDK listener) | HTTP | [programs/micronaut](programs/micronaut) |
+| Micronaut 4 | stdio, HTTP and WebSocket (acp-micronaut's routes on Micronaut's own server, `micronaut.server.port`) | HTTP | [programs/micronaut](programs/micronaut) |
 | Quarkus | stdio, HTTP, WebSocket (the Quarkus HTTP server); one package per build-time transport | HTTP | [programs/quarkus](programs/quarkus) |
 
 The agent handlers ([programs/framework/.../SmokeAgent.java](programs/framework/src/main/java/interop/framework/SmokeAgent.java))

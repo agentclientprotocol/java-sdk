@@ -8,7 +8,6 @@ import com.agentclientprotocol.sdk.integration.AcpClientCustomizer;
 import interop.framework.SmokeClient;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Factory;
-import io.micronaut.runtime.Micronaut;
 import jakarta.inject.Singleton;
 
 /**
@@ -38,8 +37,9 @@ public class MicronautClientApp {
 				parsed[1]);
 		properties.put("acp.client.capabilities.read-text-file", "true");
 		properties.put("acp.client.capabilities.elicitation-form", "true");
-		try (ApplicationContext context = Micronaut.build(new String[0]).mainClass(MicronautClientApp.class)
-			.banner(false)
+		// Not Micronaut.run: Micronaut's server, on the classpath for the agent, stays stopped.
+		try (ApplicationContext context = ApplicationContext.builder()
+			.mainClass(MicronautClientApp.class)
 			.properties(properties)
 			.start()) {
 			context.getBean(SmokeClient.class).run(context.getBean(AcpAsyncClient.class), SmokeClient.steps());

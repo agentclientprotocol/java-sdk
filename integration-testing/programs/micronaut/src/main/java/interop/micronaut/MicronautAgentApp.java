@@ -3,17 +3,19 @@ package interop.micronaut;
 import java.util.HashMap;
 import java.util.Map;
 
-import com.agentclientprotocol.sdk.micronaut.agent.AcpAgentRuntime;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.runtime.Micronaut;
+import io.micronaut.runtime.server.EmbeddedServer;
 
 /**
  * The launcher contract (integration-testing/README.md, "Contracts") over a Micronaut application
  * whose {@code @AcpAgent} bean ({@link MicronautSmokeAgent}) acp-micronaut serves:
  * {@code --transport stdio}, or {@code --transport http|ws --port <port>}, which prints
- * {@code READY <port>} once the SDK listener accepts connections. This class only maps the flags
- * onto {@code acp.agent.*} settings. Over
- * stdio the process exits when its input ends; over HTTP it runs until SIGTERM.
+ * {@code READY <port>} once Micronaut's own HTTP server, which serves the agent at {@code /acp},
+ * accepts connections. This class only maps the flags onto {@code acp.agent.*} and
+ * {@code micronaut.server.port} settings. Over stdio no HTTP server starts (the context is started
+ * without {@code Micronaut.run}) and the process exits when its input ends; over HTTP it runs until
+ * SIGTERM.
  */
 public final class MicronautAgentApp {
 
@@ -38,16 +40,17 @@ public final class MicronautAgentApp {
 			usage("unknown transport " + transport);
 		}
 		Map<String, Object> properties = new HashMap<>();
-		// One listener serves Streamable HTTP and WebSocket upgrades on /acp.
+		// Micronaut's server serves Streamable HTTP and WebSocket upgrades on /acp; -1 is a free port.
 		properties.put("acp.agent.transport.type", stdio ? "stdio" : "http");
-		properties.put("acp.agent.transport.http.listener.port", port);
+		if (stdio) {
+			ApplicationContext.builder().mainClass(MicronautAgentApp.class).properties(properties).start();
+			return;
+		}
+		properties.put("micronaut.server.port", "0".equals(port) ? "-1" : port);
 		ApplicationContext context = Micronaut.build(new String[0]).mainClass(MicronautAgentApp.class).banner(false)
 			.properties(properties).start();
-		if (!stdio) {
-			int bound = context.getBean(AcpAgentRuntime.class).port().orElseThrow();
-			System.out.println("READY " + bound);
-			System.out.flush();
-		}
+		System.out.println("READY " + context.getBean(EmbeddedServer.class).getPort());
+		System.out.flush();
 	}
 
 	private static String value(String[] args, int i) {
