@@ -56,6 +56,7 @@ class InProcessSecurityAcceptanceTest {
 		browser = new DeskBrowser(server.getPort());
 		agent.seen.clear();
 		agent.mismatches.clear();
+		agent.inheritedRequests.clear();
 	}
 
 	@AfterEach
@@ -104,6 +105,13 @@ class InProcessSecurityAcceptanceTest {
 		assertThat(agent.seen).containsExactly("new:bob/[ADJUSTER]/" + Accounts.DESK, "cancel:bob");
 	}
 
+	/**
+	 * Each user's turns run as that user, never another's, and each REST request still runs as its
+	 * own user after its in-process call returns: the controller checks its thread's
+	 * {@code SecurityService}, current request and {@code PropagatedContext} (the same context as
+	 * before the call, holding no handler's user) and answers {@code leaked: ..} otherwise. No
+	 * handler ran with a request's context on its thread.
+	 */
 	@Test
 	void concurrentUsersNeverSeeEachOthersIdentity() throws Exception {
 		List<Future<?>> users = new ArrayList<>();
@@ -124,6 +132,7 @@ class InProcessSecurityAcceptanceTest {
 		}
 
 		assertThat(agent.mismatches).isEmpty();
+		assertThat(agent.inheritedRequests).isEmpty();
 		assertThat(handlerThreadsUsers()).containsOnly("-");
 	}
 

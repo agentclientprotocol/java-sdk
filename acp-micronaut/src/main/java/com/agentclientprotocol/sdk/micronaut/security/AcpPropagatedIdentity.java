@@ -50,17 +50,6 @@ record AcpPropagatedIdentity(@Nullable Authentication authentication) implements
 	}
 
 	/**
-	 * {@code context} with this element in place of one it holds already.
-	 * @param context the context
-	 * @return the new context
-	 */
-	PropagatedContext into(PropagatedContext context) {
-		return context.find(AcpPropagatedIdentity.class)
-			.map(previous -> context.replace(previous, this))
-			.orElseGet(() -> context.plus(this));
-	}
-
-	/**
 	 * The element on this thread, while an agent handler runs on it.
 	 * @return the element, or null outside a handler
 	 */

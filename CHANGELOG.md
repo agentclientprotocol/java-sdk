@@ -103,7 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sending thread, the request in the Reactor context for a reactive call), map each HTTP request's `Authentication`
   on Micronaut's server to the identity of its message (subject the name, authorities the roles, issuer the `iss`
   attribute), and run each handler with the message's user in Micronaut's `PropagatedContext`
-  (`MicronautSecurityIdentityScope`), taken out after. `AcpSecurityService` replaces micronaut-security's
+  (`MicronautSecurityIdentityScope`): a context of its own, holding only that user, never the thread's (which in process
+  may be another user's request), restored exactly after. `AcpSecurityService` replaces micronaut-security's
   `DefaultSecurityService`, which reads only the current HTTP request and so finds no one in a handler: inside a
   handler it answers with the message's user, elsewhere as before, so agent code calls `SecurityService.username()`,
   `getAuthentication()` and `hasRole(..)` as Micronaut code always does. A handler method takes an `Authentication`

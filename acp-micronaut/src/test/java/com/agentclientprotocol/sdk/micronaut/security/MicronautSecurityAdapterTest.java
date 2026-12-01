@@ -103,6 +103,40 @@ class MicronautSecurityAdapterTest {
 		assertThat(security.getAuthentication()).isEmpty();
 	}
 
+	/**
+	 * A handler thread that inherited another request's propagated context (its request, and even
+	 * another handler's user) runs the message as the message's user, in a context of its own that
+	 * holds nothing of the inherited one, gets exactly the inherited context back when the scope
+	 * closes, and keeps nothing of the message for the next one.
+	 */
+	@Test
+	void anInheritedPropagatedContextIsShadowedAndRestoredExactly() {
+		PropagatedContext inherited = PropagatedContext.empty()
+			.plus(new ServerHttpRequestContext(request(ALICE)))
+			.plus(AcpPropagatedIdentity.of(mapper.toIdentity(ALICE)));
+		try (PropagatedContext.Scope thread = inherited.propagate()) {
+			assertThat(security.username()).contains("alice");
+
+			try (AcpIdentityScope.Scope bobs = scope.open(mapper.toIdentity(BOB))) {
+				assertThat(security.getAuthentication()).containsSame(BOB);
+				assertThat(ServerRequestContext.currentRequest()).isEmpty();
+				assertThat(PropagatedContext.get().getAllElements()).singleElement()
+					.isInstanceOfSatisfying(AcpPropagatedIdentity.class,
+							element -> assertThat(element.authentication()).isSameAs(BOB));
+			}
+			assertThat(PropagatedContext.get()).isSameAs(inherited);
+			assertThat(security.username()).contains("alice");
+
+			try (AcpIdentityScope.Scope noOne = scope.open(null)) {
+				assertThat(security.getAuthentication()).isEmpty();
+				assertThat(ServerRequestContext.currentRequest()).isEmpty();
+			}
+			assertThat(PropagatedContext.get()).isSameAs(inherited);
+		}
+		assertThat(PropagatedContext.find()).isEmpty();
+		assertThat(security.getAuthentication()).isEmpty();
+	}
+
 	@Test
 	void aThreadRunningAsAnIdentityIsThatUser() {
 		AcpIdentityContext.runAs(new AcpIdentity("carol", null, Set.of("ADJUSTER"), null), () -> {
@@ -121,12 +155,12 @@ class MicronautSecurityAdapterTest {
 
 		Context bob = scope.contextWith(Context.empty(), mapper.toIdentity(BOB));
 		assertThat(who.contextWrite(bob).block()).isEqualTo("bob");
-		// A later user replaces the earlier one, keeping what else the context propagates.
+		// The handler's context replaces any the chain had: another request's, an earlier user.
 		Context request = ReactorPropagation.addContextElement(Context.empty(), new ServerHttpRequestContext(request(ALICE)));
 		Context alice = scope.contextWith(scope.contextWith(request, mapper.toIdentity(BOB)), mapper.toIdentity(ALICE));
 		assertThat(who.contextWrite(alice).block()).isEqualTo("alice");
 		assertThat(ReactorPropagation.findAllContextElements(alice, AcpPropagatedIdentity.class)).hasSize(1);
-		assertThat(ServerRequestContext.currentRequest(alice)).isPresent();
+		assertThat(ServerRequestContext.currentRequest(alice)).isEmpty();
 		assertThat(who.contextWrite(scope.contextWith(Context.empty(), null)).block()).isEqualTo("-");
 	}
 

@@ -258,7 +258,11 @@ delivers, refreshed per request; a WebSocket's messages carry its handshake's.
 SDK's `AcpIdentity`); it is null for a message without a user, and for an identity the
 application built itself without a micronaut-security object (`AcpIdentityContext.callAs(..)`),
 for which `SecurityService` builds one from the identity's subject, roles and issuer. While the handler runs, its user is
-in Micronaut's `PropagatedContext`, and taken out after, so a pooled thread never keeps it. The
+in Micronaut's `PropagatedContext`, in a context of its own, and taken out after, so a pooled
+thread never keeps it. Nothing else of the thread's context reaches the handler: in process, the
+thread that hands a message over may carry another user's request, so
+`ServerRequestContext.currentRequest()` is empty in a handler; read the user from
+`SecurityService` or the parameters. The
 module's `AcpSecurityService` replaces micronaut-security's `DefaultSecurityService`: Micronaut's own
 service reads only the current HTTP request, so it would find no one in a handler, which runs on the
 agent's thread, often for a request that is not the thread's. `AcpSecurityService` answers with the

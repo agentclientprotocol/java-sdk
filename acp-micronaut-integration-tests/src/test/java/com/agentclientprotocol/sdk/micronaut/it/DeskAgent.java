@@ -19,6 +19,7 @@ import com.agentclientprotocol.sdk.identity.Attributed;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.http.context.ServerRequestContext;
 import io.micronaut.security.authentication.Authentication;
 import io.micronaut.security.utils.SecurityService;
 import org.jspecify.annotations.Nullable;
@@ -46,6 +47,9 @@ public class DeskAgent {
 	/** The prompts that saw another user than their text named. */
 	final List<String> mismatches = new CopyOnWriteArrayList<>();
 
+	/** The handler calls that found an HTTP request on their thread, and whose it was. */
+	final List<String> inheritedRequests = new CopyOnWriteArrayList<>();
+
 	private final SecurityService security;
 
 	DeskAgent(SecurityService security) {
@@ -72,6 +76,9 @@ public class DeskAgent {
 		String text = request.text();
 		String who = name(user) + "/" + ((principal != null) ? principal.getName() : "-") + "/"
 				+ ((identity != null) ? identity.subject() : "-") + "/" + security.username().orElse("-");
+		ServerRequestContext.currentRequest()
+			.ifPresent(inherited -> inheritedRequests.add(text + " ran with the request of "
+					+ inherited.getUserPrincipal().map(Principal::getName).orElse("-")));
 		if (text.startsWith("as ")) {
 			String expected = text.substring(3);
 			if (!who.equals(String.join("/", expected, expected, expected, expected))) {
