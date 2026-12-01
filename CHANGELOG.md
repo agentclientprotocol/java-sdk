@@ -162,6 +162,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-32002` to a request on a session another user created, and drops such a `session/cancel`. An application whose
   users share sessions sets `sessionAccess(AcpSessionAccess.anyone())` (or `sessionOwners(new AcpSessionOwners(AcpSessionAccess.anyone()))` on `AcpAgentSupport.Builder`), or a membership check. `AcpErrorCodes` documents
   that the SDK now sends `-32002` itself for this.
+- **Spring Boot: with Spring Security, a handler holds none of another request's propagated state.** With Micrometer
+  context propagation on the classpath, a handler executor that propagates the submitting thread's context (Spring's
+  `ContextPropagatingTaskDecorator`; declared as a `TaskDecorator` bean, Spring Boot applies it to the
+  `applicationTaskExecutor`, the default handler executor with virtual threads) ran each handler with the state of the thread that handed it the message, which in
+  process need not be the request of the message's user: under concurrent load, carol's turn ran with bob's MDC and
+  locale. `SpringSecurityIdentityScope` now clears every `ThreadLocalAccessor` registered with the `ContextRegistry`
+  for the handler, besides putting in the message's user, and restores them, and the thread's own security context,
+  when it returns. Without context propagation nothing changes.
 - **Quarkus: with Quarkus security, a handler runs in a request context of its own.** Before, a handler on the
   `ManagedExecutor` ran in the CDI request context propagated from the thread that submitted it, which in process need
   not be the request of the message's user. Now each handler gets a new request context holding its message's

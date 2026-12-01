@@ -145,6 +145,13 @@
             <artifactId>spring-security-core</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- Micrometer context propagation: when the application has it, the identity adapter clears
+             the thread state an executor propagated into a handler (SpringSecurityIdentityScope) -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

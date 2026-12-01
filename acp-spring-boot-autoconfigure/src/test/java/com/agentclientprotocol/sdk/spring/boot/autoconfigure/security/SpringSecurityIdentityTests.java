@@ -9,6 +9,7 @@ import java.util.List;
 import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
 import com.agentclientprotocol.sdk.integration.AcpIdentityMapper;
+import io.micrometer.context.ContextRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -28,8 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The Spring Security adapter's pieces: the mapping of an {@code Authentication}, the capture from
- * the thread and from the Reactor context, and the scope that puts a user into the security context
- * and restores what was there.
+ * the thread and from the Reactor context, and the scope that puts a user into the security context,
+ * clears what another thread propagated, and restores what was there.
  */
 class SpringSecurityIdentityTests {
 
@@ -93,6 +94,36 @@ class SpringSecurityIdentityTests {
 			assertThat(strategy.getContext().getAuthentication()).as("nobody").isNull();
 		}
 		assertThat(strategy.getContext().getAuthentication()).isSameAs(carol);
+	}
+
+	/**
+	 * A handler thread that an executor gave the submitting request's propagated state (its
+	 * security context, and whatever else the application registered for propagation) runs the
+	 * message with none of it, as the message's user only, and gets exactly that state back when the
+	 * scope closes.
+	 */
+	@Test
+	void propagatedThreadStateIsClearedForTheCallAndRestored() {
+		ThreadLocal<String> request = new ThreadLocal<>();
+		ContextRegistry.getInstance().registerThreadLocalAccessor("desk.request", request);
+		try {
+			SpringSecurityIdentityScope scope = new SpringSecurityIdentityScope(strategy);
+			SecurityContext carols = strategy.createEmptyContext();
+			carols.setAuthentication(UsernamePasswordAuthenticationToken.authenticated("carol", null, List.of()));
+			strategy.setContext(carols);
+			request.set("carol's request");
+
+			try (AcpIdentityScope.Scope ignored = scope.open(AcpAuthenticationMapper.defaults().toIdentity(BOB))) {
+				assertThat(strategy.getContext().getAuthentication()).isSameAs(BOB);
+				assertThat(request.get()).isNull();
+			}
+			assertThat(strategy.getContext()).isSameAs(carols);
+			assertThat(request.get()).isEqualTo("carol's request");
+		}
+		finally {
+			ContextRegistry.getInstance().removeThreadLocalAccessor("desk.request");
+			request.remove();
+		}
 	}
 
 	@Test

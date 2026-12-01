@@ -216,9 +216,12 @@ is the in-process one.
 **The signed-in user reaches the agent.** With Spring Security in the application, the user of the
 request that sends reaches the agent's handler, though the one client serves every user: the
 client captures the `Authentication` of the sending thread (or of the reactive chain), and the
-agent's handler runs with it in the `SecurityContextHolder`, cleared after. A handler method takes
-it as a parameter, and method security on the agent bean decides on it (enable it with
-`@EnableMethodSecurity`):
+agent's handler runs with it in the `SecurityContextHolder`, cleared after. The handler's thread
+holds nothing of the request whose thread handed it the message, which in process may be another
+user's: with Micrometer context propagation, what an executor carried over (Spring's
+`ContextPropagatingTaskDecorator`: request attributes, locale, MDC, the current observation) is
+cleared for the handler and restored after. A handler method takes the user as a parameter, and
+method security on the agent bean decides on it (enable it with `@EnableMethodSecurity`):
 
 ```java
 @AcpAgent

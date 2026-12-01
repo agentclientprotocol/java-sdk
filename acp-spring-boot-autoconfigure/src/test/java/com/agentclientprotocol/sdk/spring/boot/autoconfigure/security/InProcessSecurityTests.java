@@ -4,20 +4,10 @@
 
 package com.agentclientprotocol.sdk.spring.boot.autoconfigure.security;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import com.agentclientprotocol.sdk.error.AcpErrorCodes;
@@ -25,11 +15,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -39,16 +28,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code Authentication} parameter, an {@code @AuthenticationPrincipal}, an {@code AcpIdentity}, and
  * in the {@code SecurityContextHolder} for the length of the handler only; method security on the
  * agent decides on that user; a supervisor answers an adjuster's permission request on her own
- * request; and a claim is its creator's.
+ * request; and a claim is its creator's. Concurrent users never cross, and neither handlers nor REST
+ * requests see another request's state.
  */
 @SpringBootTest(classes = ClaimsDeskApplication.class, webEnvironment = WebEnvironment.RANDOM_PORT,
 		properties = { "spring.autoconfigure.exclude=", "spring.acp.agent.transport.type=in-process",
 				"spring.acp.agent.handler-executor=deskHandlers" })
 class InProcessSecurityTests {
 
-	private static final Duration TIMEOUT = Duration.ofSeconds(20);
-
-	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+	private static final Duration TIMEOUT = DeskBrowser.TIMEOUT;
 
 	@LocalServerPort
 	private int port;
@@ -57,14 +45,23 @@ class InProcessSecurityTests {
 	private ClaimsDeskApplication.DeskAgent agent;
 
 	@Autowired
+	@Qualifier("deskHandlerThreads")
 	private ExecutorService deskHandlers;
+
+	@Autowired
+	private ClaimsDeskApplication.ClaimsController controller;
 
 	private final ExecutorService browsers = Executors.newFixedThreadPool(8);
 
+	private DeskBrowser browser;
+
 	@BeforeEach
 	void clear() {
+		browser = new DeskBrowser(port);
 		agent.seen().clear();
 		agent.mismatches().clear();
+		agent.inherited().clear();
+		controller.replaced.clear();
 	}
 
 	@AfterEach
@@ -79,7 +76,7 @@ class InProcessSecurityTests {
 		assertThat(post("bob", "/claims/" + claim + "/prompt", "look")).isEqualTo("end_turn");
 
 		assertThat(agent.seen()).containsExactly("new:bob", "prompt:bob/bob/bob/bob");
-		assertThat(handlerThreadsAuthentications()).containsOnlyNulls();
+		assertThat(DeskBrowser.handlerThreadsState(deskHandlers)).containsOnly("clean");
 	}
 
 	@Test
@@ -122,56 +119,24 @@ class InProcessSecurityTests {
 		assertThat(agent.seen()).containsExactly("new:bob", "cancel:bob");
 	}
 
+	/**
+	 * Each user's turns run as that user, in a security context of the handler's own, with no
+	 * request's attributes, locale or MDC on the handler thread; each REST request's thread holds
+	 * exactly its own state after its in-process call, in the same instances (the controller
+	 * answers {@code leaked: ..} otherwise); the handler threads hold nothing after.
+	 */
 	@Test
 	void concurrentUsersNeverSeeEachOthersIdentity() throws Exception {
-		List<Future<?>> users = new ArrayList<>();
-		for (String user : List.of("bob", "carol")) {
-			for (int session = 0; session < 3; session++) {
-				users.add(browsers.submit(() -> {
-					String claim = post(user, "/claims", "");
-					for (int i = 0; i < 15; i++) {
-						assertThat(post(user, "/claims/" + claim + "/prompt", "as " + user)).isEqualTo("end_turn");
-					}
-					return null;
-				}));
-			}
-		}
-		for (Future<?> user : users) {
-			user.get(60, TimeUnit.SECONDS);
-		}
+		browser.concurrentTurns(15);
 
 		assertThat(agent.mismatches()).isEmpty();
-		assertThat(handlerThreadsAuthentications()).containsOnlyNulls();
-	}
-
-	/** The authentication each of the four handler threads holds now, between calls. */
-	private List<Authentication> handlerThreadsAuthentications() throws Exception {
-		CyclicBarrier everyThread = new CyclicBarrier(4);
-		List<Future<Authentication>> held = new ArrayList<>();
-		for (int i = 0; i < 4; i++) {
-			held.add(deskHandlers.submit(() -> {
-				everyThread.await(10, TimeUnit.SECONDS);
-				return SecurityContextHolder.getContext().getAuthentication();
-			}));
-		}
-		List<Authentication> authentications = new ArrayList<>();
-		for (Future<Authentication> each : held) {
-			authentications.add(each.get(10, TimeUnit.SECONDS));
-		}
-		return authentications;
+		assertThat(agent.inherited()).isEmpty();
+		assertThat(controller.replaced).isEmpty();
+		assertThat(DeskBrowser.handlerThreadsState(deskHandlers)).containsOnly("clean");
 	}
 
 	private String post(String user, String path, String body) throws Exception {
-		HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-			.timeout(TIMEOUT)
-			.header("Authorization",
-					"Basic " + Base64.getEncoder().encodeToString((user + ":secret").getBytes(StandardCharsets.UTF_8)))
-			.header("Content-Type", "text/plain")
-			.POST(HttpRequest.BodyPublishers.ofString(body))
-			.build();
-		HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-		assertThat(response.statusCode()).as(path + " as " + user).isEqualTo(200);
-		return response.body();
+		return browser.post(user, path, body);
 	}
 
 	private static <T> T call(java.util.concurrent.Callable<T> call) {
