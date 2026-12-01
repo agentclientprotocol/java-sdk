@@ -98,6 +98,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`session/list` lists only the sessions the caller may use.** The agent filters a `session/list` answer through the
   `AcpSessionAccess` check (asked with method `session/list`), so the default lists a user's own sessions and those
   without a recorded owner; the next cursor is kept, so a page may hold fewer sessions than the handler returned.
+- **Micronaut: micronaut-security's user reaches the agent.** With `micronaut-security` on the classpath, acp-micronaut's
+  `AcpSecurityBeans` capture the user of the sending request for the in-process client (`SecurityService` on the
+  sending thread, the request in the Reactor context for a reactive call), map each HTTP request's `Authentication`
+  on Micronaut's server to the identity of its message (subject the name, authorities the roles, issuer the `iss`
+  attribute), and run each handler with the message's user in Micronaut's `PropagatedContext`
+  (`MicronautSecurityIdentityScope`), taken out after. `AcpSecurityService` replaces micronaut-security's
+  `DefaultSecurityService`, which reads only the current HTTP request and so finds no one in a handler: inside a
+  handler it answers with the message's user, elsewhere as before, so agent code calls `SecurityService.username()`,
+  `getAuthentication()` and `hasRole(..)` as Micronaut code always does. A handler method takes an `Authentication`
+  parameter. Declare an `AcpAuthenticationMapper` bean to map differently; an `AcpSessionAccess` bean replaces the
+  default session check; `AcpIdentityScope`, `AcpIdentityCapture` and `AcpIdentityMapper` beans of the application's
+  win over the module's. `@Secured` guards routes, not agent methods: protect `/acp`, and the application's own
+  controllers, with it, and check roles inside a handler with `SecurityService`. Without `micronaut-security` nothing
+  changes. `AcpAgentRuntime` applies `AcpIdentityScope`, `AcpSessionAccess` and `AcpIdentityMapper` beans whatever
+  provides them.
 - **The agentic CLI hop.** `AcpForwarder.forward(..)` sends the downstream prompt as the upstream turn's user (an
   in-process downstream agent sees the identity; any downstream gets the derived caller), and the person who answers
   a forwarded permission request upstream is the answerer downstream too. `AcpForwarder.create(Consumer, Audit)` takes

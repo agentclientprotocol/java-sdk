@@ -17,6 +17,9 @@ import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver;
 import com.agentclientprotocol.sdk.annotation.AcpAgent;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.http.server.AcpHttpEndpoint;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.integration.AcpAgentDiscovery;
 import com.agentclientprotocol.sdk.integration.AcpAgentDiscovery.AgentCandidate;
 import com.agentclientprotocol.sdk.integration.AcpAgentHost;
@@ -24,6 +27,7 @@ import com.agentclientprotocol.sdk.integration.AcpAgentSettings;
 import com.agentclientprotocol.sdk.integration.AcpAgentTransports;
 import com.agentclientprotocol.sdk.integration.AcpAgents;
 import com.agentclientprotocol.sdk.integration.AcpHost;
+import com.agentclientprotocol.sdk.integration.AcpIdentityMapper;
 import com.agentclientprotocol.sdk.integration.AcpInProcess;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.spec.AcpAgentTransport;
@@ -73,7 +77,12 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The agent's timeouts come from {@link AcpAgentConfiguration}. {@code AcpInterceptor},
  * {@code ArgumentResolver} and {@code ReturnValueHandler} beans are added to the agent, in their
- * bean order. Handler methods run on Micronaut's virtual-thread executor
+ * bean order. The signed-in user of each message reaches the handlers through three optional beans,
+ * which the module's security package declares when {@code micronaut-security} is present: an
+ * {@code AcpIdentityScope} puts the user into the security context while a handler runs, an
+ * {@code AcpIdentityMapper} turns each HTTP request's principal into the message's identity, and
+ * an {@code AcpSessionAccess} bean, the application's, replaces the default check of who may act
+ * on a session (its creator). Handler methods run on Micronaut's virtual-thread executor
  * ({@code TaskExecutors.VIRTUAL}) on JDK 21 and later; before, they run on the SDK's own pool.
  * Handler methods
  * may also return a {@code Mono}, a {@code CompletionStage} or a single-value Reactive Streams
@@ -175,8 +184,13 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 			logger.info("Serving @AcpAgent bean {} over {}", agent.userClass().getName(), settings.transport());
 			// Handlers block: they run on Micronaut's virtual-thread executor where the JVM has
 			// one, else on the SDK's own pool.
-			AcpHost newHost = createHost(AcpAgents.builder(agent, settings, interceptors, argumentResolvers,
-					returnValueHandlers, virtualExecutor()), settings);
+			AcpAgentSupport.Builder builder = AcpAgents.builder(agent, settings, interceptors, argumentResolvers,
+					returnValueHandlers, virtualExecutor());
+			// The security adapter, and the application's session membership check, when present.
+			context.findBean(AcpIdentityScope.class).ifPresent(builder::identityScope);
+			context.findBean(AcpSessionAccess.class)
+				.ifPresent(access -> builder.sessionOwners(new AcpSessionOwners(access)));
+			AcpHost newHost = createHost(builder, settings);
 			// Before the host serves anything, so a SIGTERM after the first answer is handled.
 			registerShutdownHook();
 			try {
@@ -328,8 +342,11 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 					+ settings.transport().value() + " serves the agent on Micronaut's HTTP server: add "
 					+ String.join(" and ", HTTP_MODULES) + " to the application");
 		}
-		return new AcpEndpointHost(
-				AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), builder.buildFactory(), settings.toOptions(false)));
+		AcpIdentityMapper mapper = context.findBean(AcpIdentityMapper.class).orElse(null);
+		return new AcpEndpointHost((mapper != null)
+				? AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), builder.buildFactory(), settings.toOptions(false),
+						mapper::identityOf)
+				: AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), builder.buildFactory(), settings.toOptions(false)));
 	}
 
 	/**

@@ -122,6 +122,14 @@
             <artifactId>micronaut-websocket</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- The signed-in user reaches the agent's handlers when the application has
+             micronaut-security (the security package). Optional: an application without it
+             works as before. -->
+        <dependency>
+            <groupId>io.micronaut.security</groupId>
+            <artifactId>micronaut-security</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <dependency>
             <groupId>io.micronaut.test</groupId>
@@ -183,12 +191,24 @@
             <!-- Most tests run with Micronaut's HTTP server on the classpath, as an HTTP agent has
                  it. The tests tagged without-http-server run again without it, as a stdio or
                  in-process application has: the runtime then registers its own SIGTERM hook, and
-                 asking for HTTP fails naming the modules to add. -->
+                 asking for HTTP fails naming the modules to add. micronaut-security is left out of
+                 both; the security package's tests run with it, in an execution of their own. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <excludedGroups>without-http-server</excludedGroups>
+                    <!-- micronaut-security is optional: the tests run without it, as in an
+                         application that has none, except those of the security package, which
+                         run in an execution of their own with it. Left out by name, not by tag:
+                         JUnit could not even discover them without micronaut-security. -->
+                    <excludes>
+                        <exclude>**/micronaut/security/**</exclude>
+                    </excludes>
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>io.micronaut.security:micronaut-security</classpathDependencyExclude>
+                        <classpathDependencyExclude>io.micronaut.reactor:micronaut-reactor</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
                 </configuration>
                 <executions>
                     <execution>
@@ -199,10 +219,23 @@
                         <configuration>
                             <groups>without-http-server</groups>
                             <excludedGroups combine.self="override"/>
-                            <classpathDependencyExcludes>
+                            <classpathDependencyExcludes combine.children="append">
                                 <classpathDependencyExclude>io.micronaut:micronaut-http-server-netty</classpathDependencyExclude>
                                 <classpathDependencyExclude>io.micronaut:micronaut-http-server</classpathDependencyExclude>
                             </classpathDependencyExcludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>micronaut-security</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/micronaut/security/**</include>
+                            </includes>
+                            <excludes combine.self="override"/>
+                            <classpathDependencyExcludes combine.self="override"/>
                         </configuration>
                     </execution>
                 </executions>

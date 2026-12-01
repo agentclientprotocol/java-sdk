@@ -203,11 +203,12 @@ micronaut.security.intercept-url-map[0].pattern=/acp
 micronaut.security.intercept-url-map[0].access[0]=isAuthenticated()
 ```
 
-An anonymous request, or WebSocket handshake, is answered 401 before the endpoint sees it. The
-authenticated user (`HttpRequest.getUserPrincipal()`) is the connection's principal: a handler
-method of the `@AcpAgent` bean receives it as a `java.security.Principal` parameter, and the
-endpoint refuses (403) a later request on the connection from someone else. A token scheme such
-as `micronaut-security-jwt` works the same way.
+An anonymous request, or WebSocket handshake, is answered 401 before the endpoint sees it. Each
+request's authenticated user (`HttpRequest.getUserPrincipal()`) reaches the handlers of the message
+it delivers (see [The signed-in user](#the-signed-in-user-micronaut-security)); a WebSocket's
+messages carry the user of its handshake. A connection is bound to the user of the request that
+opened it, compared by issuer and subject, and the endpoint refuses (403) a later request on it from
+anyone else. A token scheme such as `micronaut-security-jwt` works the same way.
 
 **Server settings that apply.** Micronaut's own limits come first: a POST body above
 `micronaut.server.max-request-size` (10MB by default) is refused by Micronaut. Micronaut closes a
@@ -217,6 +218,72 @@ endpoint's own 30-minute WebSocket idle timeout. SSE streams send a keep-alive c
 seconds, so the idle timeouts do not close them. Micronaut compresses an SSE stream when the client
 accepts gzip; each event is still flushed as it is written. The routes run on the event loop and
 never block; keep `micronaut.server.thread-selection` at its default (`MANUAL`) or `AUTO`.
+
+## The signed-in user: micronaut-security
+
+With `io.micronaut.security:micronaut-security` on the classpath, the user Micronaut's security
+authenticated reaches the `@AcpAgent`'s handlers, per message, in process and over HTTP. Nothing is
+configured; without micronaut-security nothing here applies and nothing changes.
+
+```java
+@AcpAgent
+class ClaimsAgent {
+
+    private final SecurityService security;          // io.micronaut.security.utils.SecurityService
+
+    ClaimsAgent(SecurityService security) { this.security = security; }
+
+    @Prompt
+    PromptResponse prompt(PromptRequest request, Authentication user, SyncPromptContext context) {
+        if (!security.hasRole("ADJUSTER")) { ... }   // the turn's user, as in a controller
+        ...
+    }
+}
+```
+
+**In process.** One client connection serves every user of the application, and each message goes
+as the user of the request that sent it: the application's `AcpSyncClient` reads the sending
+thread's user from `SecurityService` when a call starts, and a reactive call's from the request in
+its Reactor context. Call the client from a controller that runs off the event loop
+(`@ExecuteOn(TaskExecutors.BLOCKING)`), where Micronaut propagates the request. A permission
+handler that waits for a person returns an `AcpReply` (`reply.await()`) and the application
+completes it in that person's own request; the agent reads the answerer with
+`context.client().requestPermissionAttributed(..)`, apart from the turn's user
+(`context.getIdentity()`).
+
+**Over HTTP.** Each POST's `Authentication`, with its roles, reaches the handlers of the message it
+delivers, refreshed per request; a WebSocket's messages carry its handshake's.
+
+**In the handler.** A handler method takes an `Authentication` parameter (or a `Principal`, or the
+SDK's `AcpIdentity`); it is null for a message without a user, and for an identity the
+application built itself without a micronaut-security object (`AcpIdentityContext.callAs(..)`),
+for which `SecurityService` builds one from the identity's subject, roles and issuer. While the handler runs, its user is
+in Micronaut's `PropagatedContext`, and taken out after, so a pooled thread never keeps it. The
+module's `AcpSecurityService` replaces micronaut-security's `DefaultSecurityService`: Micronaut's own
+service reads only the current HTTP request, so it would find no one in a handler, which runs on the
+agent's thread, often for a request that is not the thread's. `AcpSecurityService` answers with the
+handler's user inside a handler (no one for a message without a user), and as Micronaut's does
+everywhere else. An application with a `SecurityService` of its own replaces this one
+(`@Replaces(AcpSecurityService.class)`) and reads the handler's user from
+`AcpIdentityContext.current()`.
+
+**`@Secured` guards routes, not agent methods.** micronaut-security enforces `@Secured` on
+controller routes, before the request reaches them; it does not intercept the methods of other
+beans, the `@AcpAgent` among them. Guard `/acp` and the application's own controllers with it (or
+`intercept-url-map`), and decide inside a handler with `SecurityService.hasRole(..)` or the
+`Authentication` parameter.
+
+**Sessions belong to their creator.** A session is its creator's: another user's request for it is
+answered `-32002` (Resource not found) and a cancel from another user is dropped. An application
+whose people share a conversation declares an `AcpSessionAccess` bean
+(`com.agentclientprotocol.sdk.identity.AcpSessionAccess`), which replaces the check.
+
+**Identity.** The SDK compares users by issuer and subject. The default mapping takes the
+authentication's name as the subject, its roles as the authorities, and its `iss` attribute (a
+JWT's issuer claim) as the issuer. Declare an `AcpAuthenticationMapper` bean
+(`com.agentclientprotocol.sdk.micronaut.security`) to map differently. The module's
+`AcpIdentityCapture`, `AcpIdentityScope` and `AcpIdentityMapper` beans are `@Secondary`: one of the
+application's wins.
 
 ## A client
 
