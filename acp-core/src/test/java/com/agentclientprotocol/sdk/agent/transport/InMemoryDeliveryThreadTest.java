@@ -4,6 +4,8 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
@@ -235,6 +237,72 @@ class InMemoryDeliveryThreadTest {
 		}
 	}
 
+	/**
+	 * The delivery threads run with the context class loader of the thread that made the pair (the
+	 * application's), not that of whichever thread starts them, so a handler executor that
+	 * propagates the submitting thread's class loader, as Quarkus' {@code ManagedExecutor} does,
+	 * runs the handlers with the application's. On Quarkus a handler that looked up a service
+	 * ({@code ServiceLoader}, as {@code AcpJsonMapper.createDefault()} does) through another loader
+	 * failed. (The SDK's default executor on JDK 17 is a pool whose threads keep the loader they
+	 * were made with, so the test uses a propagating one on every JDK.)
+	 */
+	@Test
+	void handlersRunWithTheClassLoaderOfTheThreadThatMadeThePair() throws Exception {
+		ClassLoader application = new URLClassLoader(new URL[0], getClass().getClassLoader());
+		AtomicReference<@Nullable ClassLoader> seenByPrompt = new AtomicReference<>();
+		AtomicReference<@Nullable ClassLoader> seenByUpdate = new AtomicReference<>();
+		CountDownLatch updated = new CountDownLatch(1);
+		AtomicReference<@Nullable InMemoryTransportPair> made = new AtomicReference<>();
+		Thread maker = new Thread(() -> made.set(InMemoryTransportPair.create()), "application-startup");
+		maker.setContextClassLoader(application);
+		maker.start();
+		maker.join(TIMEOUT.toMillis());
+		InMemoryTransportPair pair = made.get();
+		assertThat(pair).isNotNull();
+		// Everything else runs on a thread with another class loader, as a request thread may have.
+		ClassLoader other = Thread.currentThread().getContextClassLoader();
+		assertThat(other).isNotSameAs(application);
+		ExecutorService agentPool = new ClassLoaderPropagatingExecutor(Executors.newCachedThreadPool());
+		ExecutorService clientPool = new ClassLoaderPropagatingExecutor(Executors.newCachedThreadPool());
+		AcpSyncAgent agent = AcpAgent.sync(pair.agentTransport())
+			.handlerExecutor(agentPool)
+			.initializeHandler(request -> AcpSchema.InitializeResponse.ok())
+			.newSessionHandler(request -> new AcpSchema.NewSessionResponse("session-1", null, null))
+			.promptHandler((request, context) -> {
+				seenByPrompt.set(Thread.currentThread().getContextClassLoader());
+				context.sendMessage("hello");
+				return AcpSchema.PromptResponse.endTurn();
+			})
+			.build();
+		agent.start();
+		AcpSyncClient client = AcpClient.sync(pair.clientTransport())
+			.handlerExecutor(clientPool)
+			.requestTimeout(TIMEOUT)
+			.sessionUpdateHandler(notification -> {
+				seenByUpdate.set(Thread.currentThread().getContextClassLoader());
+				updated.countDown();
+			})
+			.build();
+		try {
+			client.initialize();
+			String sessionId = client.newSession(new AcpSchema.NewSessionRequest("/workspace", List.of())).sessionId();
+			client.prompt(new AcpSchema.PromptRequest(sessionId, List.of(new AcpSchema.TextContent("Hi"))));
+			assertThat(updated.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+
+			assertSoftly(softly -> {
+				softly.assertThat(seenByPrompt.get()).as("the prompt handler's class loader").isSameAs(application);
+				softly.assertThat(seenByUpdate.get()).as("the update handler's class loader").isSameAs(application);
+			});
+		}
+		finally {
+			client.close();
+			agent.close();
+			pair.closeGracefully().block(TIMEOUT);
+			agentPool.shutdownNow();
+			clientPool.shutdownNow();
+		}
+	}
+
 	/** A delivery thread, started on a subscribing or sending thread, inherits none of its state. */
 	@Test
 	void aDeliveryThreadInheritsNothingFromTheThreadThatCreatesIt() throws InterruptedException {
@@ -242,7 +310,7 @@ class InMemoryDeliveryThreadTest {
 		AtomicReference<@Nullable Thread> delivery = new AtomicReference<>();
 		Thread creator = new Thread(() -> {
 			INHERITED_USER.set("alice");
-			delivery.set(InMemoryChannel.deliveryThreads("acp-in-memory-test")
+			delivery.set(InMemoryChannel.deliveryThreads("acp-in-memory-test", null)
 				.newThread(() -> seen.set(INHERITED_USER.get())));
 		});
 		creator.start();
@@ -360,6 +428,62 @@ class InMemoryDeliveryThreadTest {
 				}
 				finally {
 					REQUEST_USER.remove();
+				}
+			});
+		}
+
+		@Override
+		public void shutdown() {
+			this.delegate.shutdown();
+		}
+
+		@Override
+		public List<Runnable> shutdownNow() {
+			return this.delegate.shutdownNow();
+		}
+
+		@Override
+		public boolean isShutdown() {
+			return this.delegate.isShutdown();
+		}
+
+		@Override
+		public boolean isTerminated() {
+			return this.delegate.isTerminated();
+		}
+
+		@Override
+		public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+			return this.delegate.awaitTermination(timeout, unit);
+		}
+
+	}
+
+
+	/**
+	 * Runs each task with the context class loader of the thread that submitted it, as the
+	 * application context of MicroProfile Context Propagation does.
+	 */
+	private static final class ClassLoaderPropagatingExecutor extends AbstractExecutorService {
+
+		private final ExecutorService delegate;
+
+		ClassLoaderPropagatingExecutor(ExecutorService delegate) {
+			this.delegate = delegate;
+		}
+
+		@Override
+		public void execute(Runnable task) {
+			ClassLoader submitter = Thread.currentThread().getContextClassLoader();
+			this.delegate.execute(() -> {
+				Thread thread = Thread.currentThread();
+				ClassLoader previous = thread.getContextClassLoader();
+				thread.setContextClassLoader(submitter);
+				try {
+					task.run();
+				}
+				finally {
+					thread.setContextClassLoader(previous);
 				}
 			});
 		}

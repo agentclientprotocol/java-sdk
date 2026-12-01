@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import com.agentclientprotocol.sdk.util.VirtualThreads;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
@@ -70,11 +71,17 @@ final class InMemoryChannel<T> {
 	private boolean subscribed;
 
 	/**
-	 * A channel that delivers on a daemon thread of the given name.
+	 * A channel that delivers on a daemon thread of the given name, whose context class loader is
+	 * the one of the thread that creates the channel: the application's, where the pair is made,
+	 * not that of whichever thread later starts the delivery thread. Code in a handler, and
+	 * framework context propagation that copies the class loader to a handler thread, then find the
+	 * application's classes and services ({@code ServiceLoader}, CDI) as they would on its own
+	 * threads. A class loader belongs to the application, not to a request, so this carries no
+	 * request's state.
 	 * @param threadName the name of the delivery thread, as thread dumps show it
 	 */
 	InMemoryChannel(String threadName) {
-		this(deliveryExecutor(threadName));
+		this(deliveryExecutor(threadName, Thread.currentThread().getContextClassLoader()));
 	}
 
 	/**
@@ -86,10 +93,10 @@ final class InMemoryChannel<T> {
 		this.delivery = delivery;
 	}
 
-	private static ExecutorService deliveryExecutor(String threadName) {
+	private static ExecutorService deliveryExecutor(String threadName, @Nullable ClassLoader classLoader) {
 		// No core thread: the one thread starts with a task and ends when idle.
 		return new ThreadPoolExecutor(0, 1, IDLE_SECONDS, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
-				deliveryThreads(threadName));
+				deliveryThreads(threadName, classLoader));
 	}
 
 	/**
@@ -99,10 +106,16 @@ final class InMemoryChannel<T> {
 	 * or sends after an idle spell, and must not carry that thread's inheritable state into every
 	 * later delivery, nor into the handler threads created from it.
 	 * @param threadName the name of the threads
+	 * @param classLoader their context class loader
 	 * @return the thread factory
 	 */
-	static ThreadFactory deliveryThreads(String threadName) {
-		return VirtualThreads.isolatedFactoryOrDaemon(threadName);
+	static ThreadFactory deliveryThreads(String threadName, @Nullable ClassLoader classLoader) {
+		ThreadFactory threads = VirtualThreads.isolatedFactoryOrDaemon(threadName);
+		return task -> {
+			Thread thread = threads.newThread(task);
+			thread.setContextClassLoader(classLoader);
+			return thread;
+		};
 	}
 
 	/**

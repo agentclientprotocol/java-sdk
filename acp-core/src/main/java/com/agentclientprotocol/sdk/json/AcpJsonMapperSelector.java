@@ -36,7 +36,36 @@ final class AcpJsonMapperSelector {
 	}
 
 	static AcpJsonMapperSupplier select() {
-		return select(ServiceLoader.load(AcpJsonMapperSupplier.class), System.getProperty(SUPPLIER_PROPERTY));
+		return select(discover(Thread.currentThread().getContextClassLoader(),
+				AcpJsonMapperSupplier.class.getClassLoader()), System.getProperty(SUPPLIER_PROPERTY));
+	}
+
+	/**
+	 * The suppliers {@link ServiceLoader} finds through the thread's context class loader, as
+	 * usual; if that finds none it can use, those it finds through the SDK's own class loader. A
+	 * thread whose context class loader cannot see the JSON modules (for example a thread a
+	 * framework did not start), or sees another copy of the SDK's classes (Quarkus in test mode),
+	 * still gets a mapper.
+	 * @param contextLoader the thread's context class loader, may be null
+	 * @param sdkLoader the class loader of the SDK's classes, may be null
+	 * @return the suppliers found
+	 */
+	static List<AcpJsonMapperSupplier> discover(@Nullable ClassLoader contextLoader, @Nullable ClassLoader sdkLoader) {
+		List<AcpJsonMapperSupplier> found = load(contextLoader);
+		return found.isEmpty() ? load(sdkLoader) : found;
+	}
+
+	/** The usable suppliers a class loader's {@code ServiceLoader} finds; none when it fails. */
+	private static List<AcpJsonMapperSupplier> load(@Nullable ClassLoader loader) {
+		List<AcpJsonMapperSupplier> found = new ArrayList<>();
+		try {
+			ServiceLoader.load(AcpJsonMapperSupplier.class, loader).forEach(found::add);
+		}
+		catch (ServiceConfigurationError ex) {
+			// Not a subtype (another copy of this interface), or a provider that cannot load.
+			return List.of();
+		}
+		return found;
 	}
 
 	/**

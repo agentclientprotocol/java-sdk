@@ -4,10 +4,15 @@
 
 package com.agentclientprotocol.sdk.json;
 
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.ServiceConfigurationError;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,6 +117,45 @@ class AcpJsonMapperSelectorTest {
 		assertThatThrownBy(() -> AcpJsonMapperSelector.select(List.of(), null))
 			.isInstanceOf(ServiceConfigurationError.class)
 			.hasMessageContaining("acp-json-jackson2");
+	}
+
+
+	// The class loader: a thread whose context class loader cannot see the JSON modules, as a
+	// thread a framework did not start may have, or that sees another copy of the SDK's classes.
+
+	@Test
+	void createDefaultFindsAMapperWhenTheContextClassLoaderSeesNoJsonModule() throws Exception {
+		Thread thread = Thread.currentThread();
+		ClassLoader original = thread.getContextClassLoader();
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			thread.setContextClassLoader(empty);
+			assertThat(AcpJsonMapper.createDefault()).isNotNull();
+		}
+		finally {
+			thread.setContextClassLoader(original);
+		}
+	}
+
+	@Test
+	void aContextClassLoaderWhoseProviderCannotLoadFallsBackToTheSdksClassLoader(@TempDir Path dir) throws Exception {
+		Path services = Files.createDirectories(dir.resolve("META-INF/services"));
+		Files.writeString(services.resolve(AcpJsonMapperSupplier.class.getName()), "no.such.Supplier\n");
+		try (URLClassLoader broken = new URLClassLoader(new URL[] { dir.toUri().toURL() }, null)) {
+			assertThat(AcpJsonMapperSelector.discover(broken, getClass().getClassLoader())).isNotEmpty();
+		}
+	}
+
+	@Test
+	void theContextClassLoadersSuppliersComeFirst() {
+		ClassLoader sdk = getClass().getClassLoader();
+		assertThat(AcpJsonMapperSelector.discover(sdk, null)).isNotEmpty();
+	}
+
+	@Test
+	void neitherClassLoaderFindingASupplierFindsNone() throws Exception {
+		try (URLClassLoader empty = new URLClassLoader(new URL[0], null)) {
+			assertThat(AcpJsonMapperSelector.discover(empty, empty)).isEmpty();
+		}
 	}
 
 }

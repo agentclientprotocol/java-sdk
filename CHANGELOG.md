@@ -234,7 +234,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thread inherited the sending thread's. It starts when the receiving side starts, ends after ten idle seconds, and
   ends with the connection. A send still returns without waiting for the receiver; it now also returns before the
   message is delivered. The security adapters still clear propagated state for each handler. On JDK 21 and later the delivery threads are virtual threads (still inheriting no thread-locals);
-  on 17 they are daemon platform threads.
+  on 17 they are daemon platform threads. The delivery threads run with the context class loader of the thread that made the pair (the
+  application's), so a handler, and a framework's propagation of the class loader to its handler threads, find the
+  application's classes and services as before; on Quarkus, a handler that started an ACP client failed with "No
+  AcpJsonMapperSupplier found" (in test mode "not a subtype") on an earlier 0.83.0 snapshot.
 - **Quarkus: a handler never joins its caller's JTA transaction.** The default handler executor
   (`quarkus.acp.handler-executor=managed`) propagated every MicroProfile context of the thread that handed it the
   message, the transaction among them. In process, a prompt sent from a `@Transactional` method ran its handler in
@@ -284,6 +287,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`AcpJsonMapper.createDefault()` finds the JSON module from any thread.** When the thread's context class loader
+  finds no usable `AcpJsonMapperSupplier` (it cannot see the JSON modules, or sees another copy of the SDK's classes),
+  the SDK's own class loader is searched.
 - The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
 
 ## [0.82.0] - 2026-11-28
