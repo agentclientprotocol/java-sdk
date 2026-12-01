@@ -91,7 +91,9 @@ import org.slf4j.LoggerFactory;
  * <p>Stopping: closing the context closes the agent gracefully, then at once: over stdio after at
  * most {@code acp.agent.shutdown-timeout} (10 seconds by default), over HTTP after at most
  * {@code acp.agent.transport.http.shutdown-timeout} (5 seconds by default) plus 5 seconds: open
- * SSE streams end with a closing comment. With
+ * SSE streams end with a closing comment. The agent closes as the context's stop begins
+ * ({@code ShutdownEvent}), before any bean is destroyed, Netty's event loops included, and over
+ * HTTP the close waits until Micronaut has written each stream's end. With
  * {@code micronaut.lifecycle.graceful-shutdown.enabled} the endpoint drains through Micronaut's
  * graceful shutdown, beside the server's own, which would otherwise wait for streams that never
  * end. On SIGTERM a JVM shutdown hook of the runtime's closes the agent, then the context. It is
@@ -225,7 +227,16 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 	 * @return the endpoint, or null over another transport, before the start and after the close
 	 */
 	@Nullable AcpHttpEndpoint endpoint() {
-		return (currentHost() instanceof AcpEndpointHost http) ? http.endpoint() : null;
+		AcpEndpointHost http = endpointHost();
+		return (http != null) ? http.endpoint() : null;
+	}
+
+	/**
+	 * The host of the endpoint, while an agent is served over HTTP.
+	 * @return the host, or null over another transport, before the start and after the close
+	 */
+	@Nullable AcpEndpointHost endpointHost() {
+		return (currentHost() instanceof AcpEndpointHost http) ? http : null;
 	}
 
 	/**

@@ -63,10 +63,11 @@ final class AcpGetFilter implements HttpServerFilter {
 		if ((method != HttpMethod.GET && method != HttpMethod.HEAD) || !onPath(request.getPath())) {
 			return chain.proceed(request);
 		}
-		AcpHttpEndpoint endpoint = runtime.endpoint();
+		AcpEndpointHost host = runtime.endpointHost();
+		AcpHttpEndpoint endpoint = (host != null) ? host.endpoint() : null;
 		MicronautExchange exchange = new MicronautExchange(request);
-		if (endpoint == null || !isUpgrade(request)) {
-			return AcpReplies.answer(endpoint, served -> served.handle(exchange)).map(response -> response);
+		if (host == null || endpoint == null || !isUpgrade(request)) {
+			return AcpReplies.answer(host, request, served -> served.handle(exchange)).map(response -> response);
 		}
 		AcpWsHandshake handshake = endpoint.webSocketHandshake(exchange);
 		if (handshake instanceof AcpWsHandshake.Refused refused) {

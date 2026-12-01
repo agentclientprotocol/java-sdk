@@ -6,7 +6,9 @@ package com.agentclientprotocol.sdk.micronaut.agent;
 
 import java.time.Duration;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -24,12 +26,18 @@ import reactor.core.publisher.Mono;
  * framework-neutral {@link AcpHttpEndpoint} that {@link AcpHttpController},
  * {@link AcpGetFilter} and {@link AcpWebSocket} hand their requests to. Starting it starts the endpoint's keep-alive;
  * stopping it closes every connection as {@link AcpHttpEndpoint#closeGracefully()} does, bounded
- * by the endpoint's shutdown timeout. Micronaut's server owns the port, so {@link #port()} is
- * always empty. Safe for use from several threads.
+ * by the endpoint's shutdown timeout, and then waits until Micronaut has written the end of each
+ * SSE stream the endpoint answered with ({@link #streamOpened()}), at most {@link #WRITE_BOUND}:
+ * ending a stream only hands its last frame to Micronaut, which writes it on the event loop, and
+ * an event loop that stops first loses it. Micronaut's server owns the port, so {@link #port()}
+ * is always empty. Safe for use from several threads.
  */
 final class AcpEndpointHost implements AcpHost {
 
 	private static final Logger logger = LoggerFactory.getLogger(AcpEndpointHost.class);
+
+	/** How long stopping waits for Micronaut to write the streams' ends, once they have ended. */
+	static final Duration WRITE_BOUND = Duration.ofSeconds(2);
 
 	private final AcpHttpEndpoint endpoint;
 
@@ -40,6 +48,9 @@ final class AcpEndpointHost implements AcpHost {
 	private boolean started;
 
 	private @Nullable CompletableFuture<@Nullable Void> stopped;
+
+	/** The SSE streams whose end Micronaut has not written yet. */
+	private final Set<StreamEnd> unwritten = ConcurrentHashMap.newKeySet();
 
 	AcpEndpointHost(AcpHttpEndpoint endpoint) {
 		this.endpoint = endpoint;
@@ -76,11 +87,55 @@ final class AcpEndpointHost implements AcpHost {
 						return Mono.empty();
 					})
 					.toFuture();
-				current = current.whenComplete((ignored, error) -> termination.complete(null));
+				current = current.<@Nullable Void>thenCompose(ignored -> allWritten())
+					.whenComplete((ignored, error) -> termination.complete(null));
 				stopped = current;
 			}
 			return current;
 		}
+	}
+
+	/**
+	 * Records an SSE stream the endpoint answered with, which stopping waits for until Micronaut
+	 * has written its end.
+	 * @return what to run once Micronaut has written the stream's end, or given up on its
+	 * connection
+	 */
+	Runnable streamOpened() {
+		StreamEnd end = new StreamEnd(unwritten);
+		unwritten.add(end);
+		return end;
+	}
+
+	/** Completes once every recorded stream's end is written, or after {@link #WRITE_BOUND}. */
+	private CompletableFuture<@Nullable Void> allWritten() {
+		CompletableFuture<?>[] pending = unwritten.stream().map(StreamEnd::written).toArray(CompletableFuture<?>[]::new);
+		return CompletableFuture.allOf(pending)
+			.<@Nullable Void>handle((ignored, error) -> null)
+			.completeOnTimeout(null, WRITE_BOUND.toMillis(), TimeUnit.MILLISECONDS);
+	}
+
+	/** One SSE stream's end: run once Micronaut has written it. */
+	private static final class StreamEnd implements Runnable {
+
+		private final Set<StreamEnd> unwritten;
+
+		private final CompletableFuture<@Nullable Void> written = new CompletableFuture<>();
+
+		StreamEnd(Set<StreamEnd> unwritten) {
+			this.unwritten = unwritten;
+		}
+
+		CompletableFuture<@Nullable Void> written() {
+			return written;
+		}
+
+		@Override
+		public void run() {
+			unwritten.remove(this);
+			written.complete(null);
+		}
+
 	}
 
 	@Override

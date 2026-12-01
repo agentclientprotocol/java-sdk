@@ -55,6 +55,12 @@ final class AcpReplies {
 
 	private static final Logger logger = LoggerFactory.getLogger(AcpReplies.class);
 
+	/**
+	 * The request attribute holding what to run once Micronaut has written the end of the SSE
+	 * stream answering the request ({@link AcpStreamWritten}).
+	 */
+	static final String STREAM_WRITTEN = AcpReplies.class.getName() + ".stream-written";
+
 	private AcpReplies() {
 	}
 
@@ -72,6 +78,27 @@ final class AcpReplies {
 			logger.warn("ACP request failed: {}", error.toString());
 			return Mono.just(SERVER_ERROR);
 		}).map(AcpReplies::toResponse);
+	}
+
+	/**
+	 * The response for the endpoint's answer to a request, as {@link #answer(AcpHttpEndpoint, Function)};
+	 * an SSE stream is recorded with the host, so that stopping it waits until Micronaut has
+	 * written the stream's end.
+	 * @param host the endpoint's host, or null when no agent is served over HTTP
+	 * @param request the request answered
+	 * @param handle what the endpoint answers
+	 * @return the response
+	 */
+	static Mono<MutableHttpResponse<RawBody>> answer(@Nullable AcpEndpointHost host, HttpRequest<?> request,
+			Function<AcpHttpEndpoint, Mono<AcpHttpReply>> handle) {
+		if (host == null) {
+			return answer((AcpHttpEndpoint) null, handle);
+		}
+		return answer(host.endpoint(), handle).doOnNext(response -> {
+			if (response.getBody().map(RawBody::reply).filter(AcpHttpReply.EventStream.class::isInstance).isPresent()) {
+				request.setAttribute(STREAM_WRITTEN, host.streamOpened());
+			}
+		});
 	}
 
 	/**

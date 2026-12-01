@@ -160,6 +160,40 @@ class AcpMicronautServerTest {
 		assertThat(socketEvents.closed.get(5, TimeUnit.SECONDS)).isIn(1001, 1006);
 	}
 
+	/**
+	 * With Micronaut's graceful shutdown off, the SSE stream still ends with the closing comment
+	 * when the context shuts Netty's event loops down before it destroys the agent runtime, which
+	 * closes every connection: the runtime drains the endpoint as the context's stop begins
+	 * ({@code ShutdownEvent}), before any bean is destroyed, and waits until each stream's end has
+	 * been written to its connection.
+	 */
+	@ParameterizedTest
+	@CsvSource({ "false", "true" })
+	void theClosingCommentIsWrittenBeforeTheEventLoopsStop(boolean contextClose) throws Exception {
+		EmbeddedServer server = server(Map.of(TestAgents.ECHO, "true", TestAgents.EVENT_LOOPS_FIRST, "true",
+				"acp.agent.transport.http.shutdown-timeout", "2s"));
+		String connection = initialize(server);
+		HttpResponse<InputStream> stream = http.send(HttpRequest.newBuilder(uri(server))
+			.header("Accept", "text/event-stream")
+			.header("Acp-Connection-Id", connection)
+			.build(), HttpResponse.BodyHandlers.ofInputStream());
+		List<String> frames = new CopyOnWriteArrayList<>();
+		CompletableFuture<Void> streamEnded = CompletableFuture.runAsync(() -> readAll(stream.body(), frames));
+		TestAgents.EventLoopsFirst.STREAM_ENDED = streamEnded;
+		eventually(Duration.ofSeconds(5), () -> assertThat(frames).isNotEmpty());
+
+		if (contextClose) {
+			server.getApplicationContext().close();
+		}
+		else {
+			server.close();
+		}
+
+		streamEnded.get(5, TimeUnit.SECONDS);
+		assertThat(frames).hasSizeGreaterThanOrEqualTo(2).last().asString().startsWith(":");
+		assertThat(frames).last().asString().isNotEqualTo(frames.get(0));
+	}
+
 	@Test
 	void aWebSocketFromAForeignOriginIsRefusedWith403() throws Exception {
 		try (EmbeddedServer server = server(Map.of(TestAgents.ECHO, "true"))) {

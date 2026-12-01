@@ -114,8 +114,14 @@ public final class Application {
     ever, and the context closes once.
   - **Closing over HTTP.** Open SSE streams end with a closing comment and in-flight prompts
     are cancelled, within `acp.agent.transport.http.shutdown-timeout`, so a stop never waits for
-    a stream that does not end by itself. With `micronaut.lifecycle.graceful-shutdown.enabled=true`
-    this drain runs as part of Micronaut's graceful shutdown. Micronaut closes its WebSocket
+    a stream that does not end by itself. The drain runs as the context's stop begins, before any
+    bean is destroyed, and waits until Micronaut has written each stream's end, so the closing
+    comment reaches the client before Netty's event loops stop and close the connections. With
+    `micronaut.lifecycle.graceful-shutdown.enabled=true` this drain runs as part of Micronaut's
+    graceful shutdown. One case remains: a server with worker event loops of its own (the
+    deprecated `micronaut.server.netty.worker` settings) stops them before the context when the
+    server itself is stopped, as Micronaut's SIGTERM hook does, so its streams can end without the
+    comment. Micronaut closes its WebSocket
     connections itself when its server stops, before any application hook runs, so a WebSocket
     client sees the connection drop (1006) rather than a 1001 close frame.
 - **Over stdio, standard output is the protocol.** Turn off the banner and send every log line to

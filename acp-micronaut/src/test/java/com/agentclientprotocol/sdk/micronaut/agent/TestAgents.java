@@ -145,6 +145,44 @@ final class TestAgents {
 
 	}
 
+	static final String EVENT_LOOPS_FIRST = "test.event-loops-first";
+
+	/**
+	 * Shuts Micronaut's default Netty event loops down just before the context destroys the agent
+	 * runtime, as the context does itself when its destroy order puts the event loop registry
+	 * first (an order that varies between runs), then waits until the open SSE stream the test
+	 * reads ({@link #STREAM_ENDED}) has ended, at most two seconds.
+	 */
+	@Singleton
+	@Requires(classes = io.netty.channel.EventLoopGroup.class)
+	@Requires(property = EVENT_LOOPS_FIRST, value = "true")
+	static class EventLoopsFirst implements io.micronaut.context.event.BeanPreDestroyEventListener<AcpAgentRuntime> {
+
+		static volatile java.util.concurrent.CompletableFuture<?> STREAM_ENDED = new java.util.concurrent.CompletableFuture<>();
+
+		private final io.netty.channel.EventLoopGroup eventLoops;
+
+		EventLoopsFirst(io.netty.channel.EventLoopGroup eventLoops) {
+			this.eventLoops = eventLoops;
+		}
+
+		@Override
+		public AcpAgentRuntime onPreDestroy(io.micronaut.context.event.BeanPreDestroyEvent<AcpAgentRuntime> event) {
+			eventLoops.shutdownGracefully(2, 15, java.util.concurrent.TimeUnit.SECONDS);
+			try {
+				STREAM_ENDED.handle((ignored, error) -> null).get(2, java.util.concurrent.TimeUnit.SECONDS);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+			catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException ex) {
+				// the stream is still open: the runtime's drain ends it
+			}
+			return event.getBean();
+		}
+
+	}
+
 	static final String GATED = "test.agent.gated";
 
 	/**

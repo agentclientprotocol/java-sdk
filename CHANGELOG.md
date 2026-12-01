@@ -298,6 +298,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closes the context, as Micronaut's hook does, so one hook waits for the other. The agent still closes
   gracefully, an `AutoCloseable` agent bean is still closed, and a stdio or in-process application, which has no
   hook of Micronaut's, still has its context closed on SIGTERM.
+- **acp-micronaut: an SSE stream ends with its closing comment also with Micronaut's graceful shutdown off.** The
+  runtime drained the endpoint in its `@PreDestroy`, whose place in the context's destroy order varies between
+  runs; when Netty's event loops were destroyed first, they closed every connection and the client saw the
+  stream cut (`IOException: closed`) instead of the closing comment. The runtime now drains as the context's stop
+  begins (`ShutdownEvent`), before any bean is destroyed, and waits until Micronaut has written each stream's end
+  (`HttpRequestTerminatedEvent`), at most two seconds beyond the endpoint's own close.
 - The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
 
 ## [0.82.0] - 2026-11-28

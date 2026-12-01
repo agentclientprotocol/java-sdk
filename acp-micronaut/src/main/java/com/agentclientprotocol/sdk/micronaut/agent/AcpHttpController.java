@@ -85,7 +85,8 @@ final class AcpHttpController {
 	}
 
 	private Mono<HttpResponse<AcpReplies.RawBody>> handle(HttpRequest<?> request) {
-		return AcpReplies.answer(runtime.endpoint(), endpoint -> endpoint.handle(new MicronautExchange(request)))
+		return AcpReplies.answer(runtime.endpointHost(), request,
+				endpoint -> endpoint.handle(new MicronautExchange(request)))
 			.map(response -> response);
 	}
 
