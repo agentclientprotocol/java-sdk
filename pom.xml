@@ -593,6 +593,14 @@
                         <goals>
                             <goal>prepare-agent</goal>
                         </goals>
+                        <configuration>
+                            <!-- The agent leaves Lincheck alone: an instrumented Lincheck class
+                                 initialised inside a model-checked operation takes JaCoCo's lock,
+                                 Lincheck switches threads while it is held, and the test hangs. -->
+                            <excludes>
+                                <exclude>org.jetbrains.*</exclude>
+                            </excludes>
+                        </configuration>
                     </execution>
                     <!-- In verify, after the integration tests (failsafe appends to the same
                          execution data) and before the gate, so the report shows what the
