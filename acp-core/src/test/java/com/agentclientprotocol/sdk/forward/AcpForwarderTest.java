@@ -294,12 +294,26 @@ class AcpForwarderTest {
 	}
 
 	@Test
-	void byDefaultAnUpdateBetweenTurnsIsDropped() {
+	void byDefaultAnUpdateBetweenTurnsIsDropped() throws InterruptedException {
 		downstreamTurn = (request, context) -> context.sendMessage("in turn").thenReturn(PromptResponse.endTurn());
 		AcpAsyncClient client = forwardingChain(AcpForwarder.create());
 
-		downstreamAgent.sendSessionUpdate("d-u1", new AgentMessageChunk(new TextContent("before the turn")))
-			.block(TIMEOUT);
+		// A send returns once the update is queued; wait until the forwarder has dropped it, so it
+		// is handled between turns and not during the next one.
+		ch.qos.logback.classic.Logger forwarderLogger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+			.getLogger(AcpForwarder.class);
+		Level level = forwarderLogger.getLevel();
+		forwarderLogger.setLevel(Level.DEBUG);
+		try (CapturedLogs logs = CapturedLogs.open()) {
+			downstreamAgent.sendSessionUpdate("d-u1", new AgentMessageChunk(new TextContent("before the turn")))
+				.block(TIMEOUT);
+			assertThat(logs.await(event -> event.getFormattedMessage().startsWith("Dropped")
+					&& event.getFormattedMessage().contains("d-u1"), TIMEOUT))
+				.isTrue();
+		}
+		finally {
+			forwarderLogger.setLevel(level);
+		}
 		client.prompt(prompt("u1", BOB)).block(TIMEOUT);
 
 		assertThat(upstreamUpdates).containsExactly("u1|message:in turn");

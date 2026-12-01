@@ -200,14 +200,14 @@ class AcpAgentSessionTest {
 				.block(TIMEOUT);
 
 			long deadline = System.nanoTime() + TIMEOUT.toNanos();
-			while (logs.list.stream().noneMatch(event -> event.getLevel() == Level.WARN)
+			while (snapshot(logs).stream().noneMatch(event -> event.getLevel() == Level.WARN)
 					&& System.nanoTime() < deadline) {
 				Thread.sleep(10);
 			}
-			assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.WARN)
+			assertThat(snapshot(logs)).filteredOn(event -> event.getLevel() == Level.WARN)
 				.extracting(ILoggingEvent::getFormattedMessage)
 				.anySatisfy(message -> assertThat(message).contains("session/status_update"));
-			assertThat(logs.list).filteredOn(event -> event.getLevel().isGreaterOrEqual(Level.INFO))
+			assertThat(snapshot(logs)).filteredOn(event -> event.getLevel().isGreaterOrEqual(Level.INFO))
 				.extracting(ILoggingEvent::getFormattedMessage)
 				.allSatisfy(message -> assertThat(message).doesNotContain("someone@example.com"));
 		}
@@ -591,6 +591,14 @@ class AcpAgentSessionTest {
 		// clientTransport.connect(...).subscribe() also attaches asynchronously. Without
 		// this small wait, an immediate agent response can race the test subscriber.
 		Thread.sleep(CLIENT_TRANSPORT_SUBSCRIPTION_DELAY_MILLIS);
+	}
+
+
+	/** The appender adds under its own lock, on the delivery thread, so the copy is taken under it. */
+	private static List<ILoggingEvent> snapshot(ListAppender<ILoggingEvent> logs) {
+		synchronized (logs) {
+			return List.copyOf(logs.list);
+		}
 	}
 
 }

@@ -4,7 +4,9 @@
 
 package com.agentclientprotocol.sdk;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.function.Predicate;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -35,8 +37,33 @@ public final class CapturedLogs implements AutoCloseable {
 		return new CapturedLogs();
 	}
 
+	/**
+	 * The events so far. The appender adds under its own lock (logback's {@code AppenderBase}), on
+	 * whichever thread logs, such as an in-memory delivery thread, so the copy is taken under it.
+	 * @return a snapshot of the events
+	 */
 	public List<ILoggingEvent> events() {
-		return List.copyOf(this.appender.list);
+		synchronized (this.appender) {
+			return List.copyOf(this.appender.list);
+		}
+	}
+
+	/**
+	 * Waits until an event matches, for at most {@code timeout}.
+	 * @param match the event to wait for
+	 * @param timeout how long to wait
+	 * @return whether one arrived in time
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	public boolean await(Predicate<ILoggingEvent> match, Duration timeout) throws InterruptedException {
+		long deadline = System.nanoTime() + timeout.toNanos();
+		while (events().stream().noneMatch(match)) {
+			if (System.nanoTime() > deadline) {
+				return false;
+			}
+			Thread.sleep(5);
+		}
+		return true;
 	}
 
 	/** Asserts that no event at INFO or above, nor any exception logged with one, contains {@code text}. */
