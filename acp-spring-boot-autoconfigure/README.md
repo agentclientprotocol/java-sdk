@@ -213,6 +213,54 @@ context: `spring.acp.agent.shutdown-on-transport-end` applies to stdio only. Set
 `spring.acp.client.transport.*` property as well fails the startup, since the application's client
 is the in-process one.
 
+**The signed-in user reaches the agent.** With Spring Security in the application, the user of the
+request that sends reaches the agent's handler, though the one client serves every user: the
+client captures the `Authentication` of the sending thread (or of the reactive chain), and the
+agent's handler runs with it in the `SecurityContextHolder`, cleared after. A handler method takes
+it as a parameter, and method security on the agent bean decides on it (enable it with
+`@EnableMethodSecurity`):
+
+```java
+@AcpAgent
+public class ClaimsAgent {
+
+    @Prompt
+    @PreAuthorize("hasRole('ADJUSTER')")
+    public PromptResponse prompt(PromptRequest request, Authentication user, SyncPromptContext context) {
+        Attributed<RequestPermissionResponse> answer = context.client().requestPermissionAttributed(payout);
+        // answer.identity() is the supervisor who approved; user is the adjuster whose turn it is
+        return PromptResponse.endTurn();
+    }
+}
+```
+
+A permission request a person answers later, on their own request, goes through an `AcpReply`: the
+permission handler parks it, and the answering request completes it, as its own user:
+
+```java
+@Component
+class Approvals implements AcpPermissionHandler {
+    final BlockingQueue<AcpReply<RequestPermissionResponse>> waiting = new LinkedBlockingQueue<>();
+
+    public RequestPermissionResponse onPermissionRequest(RequestPermissionRequest request) {
+        AcpReply<RequestPermissionResponse> reply = AcpReply.create();
+        waiting.add(reply);
+        return reply.await();
+    }
+}
+
+@PostMapping("/approvals")
+void approve() {   // alice's request
+    approvals.waiting.remove().complete(new RequestPermissionResponse(new PermissionSelected("allow")));
+}
+```
+
+A session belongs to the user who created it; a request on another user's session is refused
+(`-32002`). Declare an `AcpSessionAccess` bean to let the members of a shared conversation in, and an
+`AcpAuthenticationMapper` bean to set the issuer when tokens come from more than one. Over HTTP the
+same holds per request: each request's `Authentication` reaches the handler, and a connection is bound
+to the user who opened it.
+
 ## Transports
 
 ### Agent: `spring.acp.agent.transport.type`

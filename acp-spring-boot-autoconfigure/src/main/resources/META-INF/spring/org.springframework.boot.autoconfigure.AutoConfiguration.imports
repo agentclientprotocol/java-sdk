@@ -4,3 +4,4 @@ com.agentclientprotocol.sdk.spring.boot.autoconfigure.agent.AcpAgentScanAutoConf
 com.agentclientprotocol.sdk.spring.boot.autoconfigure.agent.AcpAgentTransportAutoConfiguration
 com.agentclientprotocol.sdk.spring.boot.autoconfigure.agent.AcpAgentAutoConfiguration
 com.agentclientprotocol.sdk.spring.boot.autoconfigure.agent.AcpAgentHttpAutoConfiguration
+com.agentclientprotocol.sdk.spring.boot.autoconfigure.security.AcpSecurityAutoConfiguration

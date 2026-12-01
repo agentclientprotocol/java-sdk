@@ -10,6 +10,9 @@ import java.util.List;
 
 import com.agentclientprotocol.sdk.agent.AcpAgentFactory;
 import com.agentclientprotocol.sdk.agent.support.AcpAgentSupport;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.agent.support.handler.ReturnValueHandler;
 import com.agentclientprotocol.sdk.agent.support.interceptor.AcpInterceptor;
 import com.agentclientprotocol.sdk.agent.support.resolver.ArgumentResolver;
@@ -127,9 +130,15 @@ public class AcpAgentAutoConfiguration {
 			ObjectProvider<ReturnValueHandler> returnValueHandlers) {
 		AgentCandidate<?> agent = findAgent(context);
 		logger.info("Discovered @AcpAgent bean: {}", agent.userClass().getName());
-		return AcpAgents.builder(agent, properties.toSettings(), interceptors.orderedStream().toList(),
-				resolvers.orderedStream().toList(), returnValueHandlers.orderedStream().toList(),
-				HandlerExecutors.resolve(context, properties));
+		AcpAgentSupport.Builder builder = AcpAgents.builder(agent, properties.toSettings(),
+				interceptors.orderedStream().toList(), resolvers.orderedStream().toList(),
+				returnValueHandlers.orderedStream().toList(), HandlerExecutors.resolve(context, properties));
+		// The framework's security adapter (AcpSecurityAutoConfiguration), and the application's
+		// session membership check, when there are such beans.
+		context.getBeanProvider(AcpIdentityScope.class).ifAvailable(builder::identityScope);
+		context.getBeanProvider(AcpSessionAccess.class)
+			.ifAvailable(access -> builder.sessionOwners(new AcpSessionOwners(access)));
+		return builder;
 	}
 
 	private static AgentCandidate<?> findAgent(ApplicationContext context) {

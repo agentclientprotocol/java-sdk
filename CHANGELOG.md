@@ -74,6 +74,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type (`new NativeIdentityResolver(Authentication.class)`). `AcpInvocationContext` has `getIdentity()`,
   `getPrincipal()` and `getCaller()`, and its builder `identity(..)`; the default resolvers add `AcpIdentityResolver`,
   `PrincipalResolver` and `AcpCallerResolver`. `ArgumentResolverComposite.getResolver(parameter)` is public.
+- **Spring Boot: Spring Security's user reaches the agent.** With `spring-security-core` on the classpath,
+  `AcpSecurityAutoConfiguration` captures the user of the sending request for the in-process client (from the
+  configured `SecurityContextHolderStrategy`, and `ReactiveSecurityContextHolder` for a reactive call), maps each HTTP
+  request's `Authentication` (servlet and WebFlux hosts) to the identity of its message, and runs each handler with the
+  message's `Authentication` in the `SecurityContextHolder` and the `ReactiveSecurityContextHolder`, cleared after, so
+  `@PreAuthorize` on the `@AcpAgent` bean works (with `@EnableMethodSecurity`). A handler method takes an
+  `Authentication` parameter, or an `@AuthenticationPrincipal` one. An application declares an
+  `AcpAuthenticationMapper` to set the issuer, and an `AcpSessionAccess` bean for session membership; the agent
+  autoconfiguration applies `AcpIdentityScope` and `AcpSessionAccess` beans. `acp-integration` has the
+  framework-neutral `AcpIdentityMapper` and `AcpListeners.endpoint(settings, factory, mapper)`.
 - **The agentic CLI hop.** `AcpForwarder.forward(..)` sends the downstream prompt as the upstream turn's user (an
   in-process downstream agent sees the identity; any downstream gets the derived caller), and the person who answers
   a forwarded permission request upstream is the answerer downstream too. `AcpForwarder.create(Consumer, Audit)` takes

@@ -16,12 +16,13 @@ import com.agentclientprotocol.sdk.http.server.AcpHttpReply;
 import com.agentclientprotocol.sdk.integration.AcpAgentSettings;
 import com.agentclientprotocol.sdk.integration.AcpListenerHost;
 import com.agentclientprotocol.sdk.integration.AcpListeners;
+import com.agentclientprotocol.sdk.integration.AcpIdentityMapper;
 import com.agentclientprotocol.sdk.integration.AcpServletHost;
 import com.agentclientprotocol.sdk.http.webflux.AcpWebFluxHost;
-import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -105,9 +106,11 @@ public class AcpAgentHttpAutoConfiguration {
 		@Bean
 		@ConditionalOnMissingBean
 		AcpHttpEndpoint acpHttpEndpoint(AcpAgentFactory agentFactory, AcpAgentProperties properties,
-				ApplicationContext context) {
+				ApplicationContext context, ObjectProvider<AcpIdentityMapper> identities) {
 			WebSocketApiCheck.requireCompatible(context.getClassLoader());
-			return AcpListeners.endpoint(properties.toSettings(), agentFactory);
+			AcpIdentityMapper mapper = identities.getIfAvailable();
+			return (mapper != null) ? AcpListeners.endpoint(properties.toSettings(), agentFactory, mapper)
+					: AcpListeners.endpoint(properties.toSettings(), agentFactory);
 		}
 
 		@Bean
@@ -178,9 +181,11 @@ public class AcpAgentHttpAutoConfiguration {
 
 		@Bean
 		@ConditionalOnMissingBean
-		AcpHttpEndpoint acpHttpEndpoint(AcpAgentFactory agentFactory, AcpAgentProperties properties) {
-			return AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), agentFactory,
-					properties.toSettings().toOptions(false));
+		AcpHttpEndpoint acpHttpEndpoint(AcpAgentFactory agentFactory, AcpAgentProperties properties,
+				ObjectProvider<AcpIdentityMapper> identities) {
+			AcpIdentityMapper mapper = identities.getIfAvailable();
+			return (mapper != null) ? AcpListeners.endpoint(properties.toSettings(), agentFactory, mapper)
+					: AcpListeners.endpoint(properties.toSettings(), agentFactory);
 		}
 
 		@Bean

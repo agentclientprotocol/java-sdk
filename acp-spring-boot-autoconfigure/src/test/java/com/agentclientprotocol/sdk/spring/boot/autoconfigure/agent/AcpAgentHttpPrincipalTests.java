@@ -19,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import com.agentclientprotocol.sdk.annotation.AcpAgent;
 import com.agentclientprotocol.sdk.annotation.NewSession;
 import com.agentclientprotocol.sdk.annotation.Prompt;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.NewSessionResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
@@ -35,6 +36,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
@@ -43,8 +46,10 @@ import org.springframework.security.web.SecurityFilterChain;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The user Spring Security authenticated reaches an {@code @AcpAgent} handler method as its
- * {@link Principal} parameter, through the servlet host: the connection is bound to the user of its
+ * The user Spring Security authenticated for each request reaches an {@code @AcpAgent} handler
+ * method through the servlet host, per request: as its {@link Principal} and {@code Authentication}
+ * parameters, its {@code AcpIdentity} with the request's authorities, and in the
+ * {@code SecurityContextHolder} while the handler runs. The connection is bound to the user of its
  * {@code initialize}, and a later request on it from another user is refused with 403 before the
  * agent sees it.
  */
@@ -84,7 +89,7 @@ class AcpAgentHttpPrincipalTests {
 		while (this.agent.sessions.isEmpty() && System.nanoTime() < deadline) {
 			Thread.sleep(10);
 		}
-		assertThat(this.agent.sessions).containsExactly("/alice by alice");
+		assertThat(this.agent.sessions).containsExactly("/alice by alice/alice/alice/[ROLE_USER, FACTOR_PASSWORD]");
 	}
 
 	private int newSession(String connection, String user, String cwd) throws Exception {
@@ -112,8 +117,11 @@ class AcpAgentHttpPrincipalTests {
 		final List<String> sessions = new CopyOnWriteArrayList<>();
 
 		@NewSession
-		public NewSessionResponse newSession(NewSessionRequest request, Principal principal) {
-			this.sessions.add(request.cwd() + " by " + (principal != null ? principal.getName() : "-"));
+		public NewSessionResponse newSession(NewSessionRequest request, Principal principal,
+				Authentication authentication, AcpIdentity identity) {
+			Authentication held = SecurityContextHolder.getContext().getAuthentication();
+			this.sessions.add(request.cwd() + " by " + principal.getName() + "/" + authentication.getName() + "/"
+					+ (held != null ? held.getName() : "-") + "/" + identity.authorities());
 			return new NewSessionResponse("s" + request.cwd(), null, null);
 		}
 
