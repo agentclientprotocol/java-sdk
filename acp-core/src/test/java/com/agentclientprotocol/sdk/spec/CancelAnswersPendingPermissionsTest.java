@@ -77,11 +77,13 @@ class CancelAnswersPendingPermissionsTest {
 		agent.start().block(TIMEOUT);
 
 		AtomicInteger handlerCalls = new AtomicInteger();
+		CountDownLatch shown = new CountDownLatch(1);
 		client = AcpClient.async(pair.clientTransport())
 			.requestTimeout(TIMEOUT)
 			// the application never answers: the user is still looking at the dialog
 			.requestPermissionHandler(request -> {
 				handlerCalls.incrementAndGet();
+				shown.countDown();
 				return Mono.never();
 			})
 			.build();
@@ -91,6 +93,8 @@ class CancelAnswersPendingPermissionsTest {
 			.prompt(AcpSchema.PromptRequest.text(sessionId, "go"))
 			.toFuture();
 		assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
+		// The request reaches the client on the transport's delivery thread: cancel once it is pending there.
+		assertThat(shown.await(5, TimeUnit.SECONDS)).isTrue();
 		assertThat(answer.get()).isNull();
 
 		client.cancel(new AcpSchema.CancelNotification(sessionId)).block(TIMEOUT);

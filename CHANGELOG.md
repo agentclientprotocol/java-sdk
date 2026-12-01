@@ -14,12 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default for WebFlux.
 - The outbound queues of the stdio transports and the WebSocket client are still unbounded. Bounded outbound
   queues are planned for a later release.
-- **In process without a security adapter, a handler can see another request's thread state.** The in-memory
-  transport hands a message to the agent on the thread of whichever request sent it, so an executor that copies
-  thread context (MDC, locale, a CDI request context) carries the sending request's state into the handler. With
-  Spring Security, Quarkus security or micronaut-security, each handler runs with only its own message's state (see
-  Changed). Without one, nothing clears it; no user identity is involved. Handing messages over on a thread of the
-  SDK's own is planned for a later release.
 - **Session ownership:** `AcpSessionOwners` keeps each owner in memory until `session/delete`; a session loaded but
   never created by this agent admits any user unless the application records its owner
   (`AcpSessionOwners.record`); in process, where one connection serves every user, `$/cancel_request` is not
@@ -32,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the security framework's own object for the user (Spring Security's `Authentication`, Quarkus's `SecurityIdentity`,
   Micronaut's `Authentication`, or a plain `Principal`); two identities are equal when issuer and subject are. The SDK
   carries it beside each message inside the JVM, never on the wire: the in-memory transport and the HTTP endpoint hand
-  each inbound message to the agent with its own identity, through queue drains on another sender's thread,
+  each inbound message to the agent with its own identity, whichever thread delivers it,
   notifications (`session/cancel` too), and the calls the agent makes during the turn. A handler reads it from its
   Reactor context (`AcpIdentityContext.read(ctx)`), from `PromptContext.getIdentity()` /
   `SyncPromptContext.getIdentity()`, or on a synchronous handler's thread from `AcpIdentityContext.current()`.
@@ -210,6 +204,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not be the request of the message's user. Now each handler gets a new request context holding its message's
   `SecurityIdentity`, and the propagated one is left as it was; `@RequestScoped` beans in a handler are the handler's
   own, also on the virtual-thread executor. Without Quarkus security nothing changes.
+- **In process, messages are handed over on a thread of the SDK's own.** `InMemoryTransportPair` delivered a message
+  to the receiving side on the thread that sent it, so an executor that copies the submitting thread's context
+  (Spring's `ContextPropagatingTaskDecorator`, a Quarkus `ManagedExecutor`, a Reactor `Schedulers.onScheduleHook`
+  that copies MDC) could run a handler with the MDC, locale or request context of another user's request; without a
+  security adapter nothing cleared it. Each direction of a pair now has a daemon delivery thread,
+  `acp-in-memory-agent-inbound-<n>` and `acp-in-memory-client-inbound-<n>`, that delivers one message at a time, in
+  the order sent. It inherits no `InheritableThreadLocal` from the thread that happens to start it, so neither it nor
+  the handler threads created from it (on JDK 21 the default handler executors create one per call) carry a request's
+  inheritable state, such as Spring's inheritable `RequestContextHolder` or `LocaleContextHolder`; before, a handler
+  thread inherited the sending thread's. It starts when the receiving side starts, ends after ten idle seconds, and
+  ends with the connection. A send still returns without waiting for the receiver; it now also returns before the
+  message is delivered. The security adapters still clear propagated state for each handler.
 - **Breaking: `ExtensionParamsResolver.isConnectionType(Class)` is removed.** The params of an extension method are the
   parameter no other resolver supplies: `ExtensionParamsResolver` asks the custom resolvers and
   `ExtensionParamsResolver.surroundings()` instead of a fixed list of types, so a framework's resolver for its own

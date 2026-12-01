@@ -24,8 +24,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>The request context is always a new one, also when the handler's thread already has one: the
  * worker pool propagates the request context of the thread that submitted the handler, which is not
- * necessarily the request of the message's user (another sender's thread may deliver it), and its
- * identity must not be changed. On close the new context is terminated and the thread's previous
+ * necessarily the request of the message's user, and its identity must not be changed. On close the new context is terminated and the thread's previous
  * one, if any, is active again, untouched.
  *
  * <p>The security identity is the identity's own when it has one (the in-process client captured it,

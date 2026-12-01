@@ -310,8 +310,8 @@ class InMemoryTransportPairTest {
 		CountDownLatch releaseFirst = new CountDownLatch(1);
 		CountDownLatch bothReceived = new CountDownLatch(2);
 
-		// The first message is delivered on its sender's thread and held there, so that
-		// thread is still emitting when the second send arrives.
+		// The first message's delivery is held, so the delivery thread is still busy with it
+		// when the second send arrives.
 		pair.agentTransport().start(msg -> msg.doOnNext(m -> {
 			Object id = ((AcpSchema.JSONRPCRequest) m).id();
 			if ("1".equals(id)) {
@@ -355,7 +355,7 @@ class InMemoryTransportPairTest {
 			Object id = ((AcpSchema.JSONRPCRequest) m).id();
 			received.add(id);
 			if ("1".equals(id)) {
-				// Re-entrant: the sender's thread is still delivering message 1.
+				// Sent from inside the delivery of message 1, on the delivery thread.
 				pair.clientTransport().sendMessage(request("2")).block(TIMEOUT);
 			}
 			bothReceived.countDown();

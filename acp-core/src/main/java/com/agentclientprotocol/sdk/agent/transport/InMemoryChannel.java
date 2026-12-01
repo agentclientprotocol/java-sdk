@@ -4,9 +4,12 @@
 
 package com.agentclientprotocol.sdk.agent.transport;
 
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,16 +18,29 @@ import reactor.core.publisher.Sinks;
 
 /**
  * One direction of an {@link InMemoryTransportPair}: the messages one side sends, delivered to
- * the other side's single subscriber in the order they were accepted.
+ * the other side's single subscriber in the order they were accepted, on a delivery thread of
+ * the channel's own.
  *
  * <p>
- * Several threads send at once, and delivery runs on a sending thread, for as long as the
- * receiver takes. A {@code Sinks.many()} sink refuses an emission while another thread is
- * emitting ({@code FAIL_NON_SERIALIZED}), so a send is queued, and whichever thread finds no
- * other thread emitting emits the queue in order: no accepted message is dropped and no sender
- * waits, including a receiver that sends from inside a delivery. Closing is queued the same
- * way: every message accepted before the close is delivered, then the subscriber's flux
- * completes, and a send after the close is refused.
+ * Several threads send at once, and none of them delivers: once the receiver has subscribed, a
+ * send hands the message to the delivery executor, which runs one task at a time in the order
+ * given, and returns. So the receiver never runs on a sender's thread, never sees state a sender
+ * left on its thread, and no sender waits for it, including a receiver that sends from inside a
+ * delivery. Before the receiver subscribes, a send only buffers the message in the sink, where
+ * nothing runs; the receiver subscribes on the delivery thread, and the buffer is delivered
+ * there. Closing goes the same way: every message accepted before the close is delivered, then
+ * the subscriber's flux completes, and a send after the close is refused.
+ * </p>
+ *
+ * <p>
+ * The delivery thread is a daemon thread started by the subscription, or by a send after it
+ * ended idle; it inherits no {@link InheritableThreadLocal} from the thread that started it. It
+ * ends when idle for
+ * {@link #IDLE_SECONDS} seconds, or once the channel is closed and the subscriber has been told,
+ * so a channel holds no thread before its receiver subscribes, while nothing is sent, or after
+ * its end. The executor is not
+ * a Reactor {@code Scheduler}, so a schedule hook that copies the scheduling thread's state
+ * ({@code Schedulers.onScheduleHook}) cannot carry a sender's state across the hand-over.
  * </p>
  *
  * @param <T> the message type
@@ -34,31 +50,81 @@ final class InMemoryChannel<T> {
 
 	private static final Logger logger = LoggerFactory.getLogger(InMemoryChannel.class);
 
+	/** How long an idle delivery thread is kept before it ends. */
+	static final long IDLE_SECONDS = 10;
+
 	private final Sinks.Many<T> sink = Sinks.many().unicast().onBackpressureBuffer();
 
-	private final Queue<T> pending = new ConcurrentLinkedQueue<>();
+	/** Runs one task at a time, in the order given: the only thread that emits to the sink. */
+	private final ExecutorService delivery;
 
-	/** Threads that want to emit: only the one that raised it from zero emits. */
-	private final AtomicInteger emitters = new AtomicInteger();
-
-	/** Guards the decision to accept a message against a concurrent close. */
+	/**
+	 * Guards accepting a message, the close and the subscription against each other, and so
+	 * orders the emissions made before the subscription.
+	 */
 	private final Object acceptLock = new Object();
 
 	private volatile boolean closed;
 
-	/** Touched only by the emitting thread. */
-	private boolean completed;
+	private boolean subscribed;
 
 	/**
-	 * The messages, for the receiving side's single subscriber; a second subscriber is refused.
-	 * @return the flux of messages, which completes after the close
+	 * A channel that delivers on a daemon thread of the given name.
+	 * @param threadName the name of the delivery thread, as thread dumps show it
 	 */
-	Flux<T> asFlux() {
-		return this.sink.asFlux();
+	InMemoryChannel(String threadName) {
+		this(deliveryExecutor(threadName));
 	}
 
 	/**
-	 * Queues a message and delivers what is queued, unless another thread is delivering.
+	 * A channel that delivers with the given executor, which must run one task at a time in the
+	 * order given, as tests do on their own.
+	 * @param delivery the delivery executor, shut down by the channel at its end
+	 */
+	InMemoryChannel(ExecutorService delivery) {
+		this.delivery = delivery;
+	}
+
+	private static ExecutorService deliveryExecutor(String threadName) {
+		// No core thread: the one thread starts with a task and ends when idle.
+		return new ThreadPoolExecutor(0, 1, IDLE_SECONDS, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+				deliveryThreads(threadName));
+	}
+
+	/**
+	 * Makes the delivery threads: daemon threads of the given name that inherit no
+	 * {@link InheritableThreadLocal}. A delivery thread is created on whichever thread subscribes
+	 * or sends after an idle spell, and must not carry that thread's inheritable state into every
+	 * later delivery, nor into the handler threads created from it.
+	 * @param threadName the name of the threads
+	 * @return the thread factory
+	 */
+	static ThreadFactory deliveryThreads(String threadName) {
+		return task -> {
+			Thread thread = new Thread(null, task, threadName, 0, false);
+			thread.setDaemon(true);
+			return thread;
+		};
+	}
+
+	/**
+	 * Subscribes the receiving side, once, on the delivery thread: the subscriber's pipeline is
+	 * given the flux of messages, which completes after the close, and subscribes to it there.
+	 * @param subscriber subscribes to the flux; a second subscription to it is refused, and
+	 * after the close a second call is not allowed
+	 */
+	void subscribe(Consumer<Flux<T>> subscriber) {
+		synchronized (this.acceptLock) {
+			this.subscribed = true;
+			this.delivery.execute(() -> deliver(() -> subscriber.accept(this.sink.asFlux())));
+			if (this.closed) {
+				this.delivery.shutdown();
+			}
+		}
+	}
+
+	/**
+	 * Hands a message to the delivery thread, or buffers it until the receiver subscribes.
 	 * @param message the message
 	 * @return {@code true} if the message was accepted and will be delivered before the flux
 	 * completes; {@code false} if the channel is closed
@@ -68,15 +134,20 @@ final class InMemoryChannel<T> {
 			if (this.closed) {
 				return false;
 			}
-			this.pending.offer(message);
+			if (this.subscribed) {
+				this.delivery.execute(() -> deliver(() -> emit(message)));
+			}
+			else {
+				emit(message); // only buffered: there is no subscriber to run yet
+			}
+			return true;
 		}
-		drain();
-		return true;
 	}
 
 	/**
 	 * Closes the channel: the messages already accepted are still delivered, then the flux
-	 * completes. Later calls do nothing.
+	 * completes, and the delivery thread ends once the subscriber, if there is one yet, has been
+	 * told. Later calls do nothing.
 	 */
 	void close() {
 		synchronized (this.acceptLock) {
@@ -84,8 +155,15 @@ final class InMemoryChannel<T> {
 				return;
 			}
 			this.closed = true;
+			if (this.subscribed) {
+				this.delivery.execute(() -> deliver(this::complete));
+				this.delivery.shutdown();
+			}
+			else {
+				// Only buffered; the subscription, still to come, shuts the executor down.
+				complete();
+			}
 		}
-		drain();
 	}
 
 	/**
@@ -96,28 +174,27 @@ final class InMemoryChannel<T> {
 		return this.closed;
 	}
 
-	private void drain() {
-		if (this.emitters.getAndIncrement() != 0) {
-			return; // the thread emitting now emits what was queued too
+	/** Called by one thread at a time: under the accept lock or on the delivery thread. */
+	private void emit(T message) {
+		// Fails only once the subscriber has cancelled: nobody is left to deliver to.
+		Sinks.EmitResult result = this.sink.tryEmitNext(message);
+		if (result.isFailure()) {
+			logger.debug("Dropped a message on a channel nobody reads: {}", result);
 		}
-		int missed = 1;
-		do {
-			T next;
-			while ((next = this.pending.poll()) != null) {
-				// Fails only once the subscriber has cancelled: nobody is left to deliver to.
-				Sinks.EmitResult result = this.sink.tryEmitNext(next);
-				if (result.isFailure()) {
-					logger.debug("Dropped a message on a channel nobody reads: {}", result);
-				}
-			}
-			// Every message accepted before the close was queued before closed was set.
-			if (this.closed && !this.completed && this.pending.isEmpty()) {
-				this.completed = true;
-				this.sink.tryEmitComplete();
-			}
-			missed = this.emitters.addAndGet(-missed);
+	}
+
+	private void complete() {
+		this.sink.tryEmitComplete();
+	}
+
+	/** Keeps the delivery thread for the next task, whatever the receiver throws. */
+	private static void deliver(Runnable task) {
+		try {
+			task.run();
 		}
-		while (missed != 0);
+		catch (RuntimeException ex) {
+			logger.warn("In-memory ACP delivery failed: {}", ex.toString(), ex);
+		}
 	}
 
 }
