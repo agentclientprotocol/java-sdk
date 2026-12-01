@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.util.AcpSchedulers;
@@ -188,6 +189,17 @@ public class AcpSyncClient implements AutoCloseable {
 	 */
 	public com.agentclientprotocol.sdk.capabilities.@Nullable NegotiatedCapabilities getAgentCapabilities() {
 		return this.delegate.getAgentCapabilities();
+	}
+
+	/**
+	 * Returns who a call sent now from this thread would be sent for: the identity this thread runs
+	 * for, or else the one the client's {@link com.agentclientprotocol.sdk.identity.AcpIdentityCapture}
+	 * reads from this thread, as {@link AcpAsyncClient#currentIdentity()} describes. Use it to
+	 * remember the sender of a call that another thread will send later.
+	 * @return the identity, or null when a call sent now would carry none
+	 */
+	public @Nullable AcpIdentity currentIdentity() {
+		return this.delegate.currentIdentity();
 	}
 
 	// --------------------------

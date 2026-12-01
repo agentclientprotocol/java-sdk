@@ -39,6 +39,19 @@ public final class AcpIdentityContext {
 	/** The Reactor context key of the identity; private to the SDK. */
 	private static final Object KEY = AcpIdentityContext.class;
 
+	/**
+	 * The value of {@link #KEY} for a call that is sent for no one, as decided: the clients then
+	 * read no capture for it, so the thread that happens to send it cannot lend it a user.
+	 */
+	private static final Object NONE = new Object() {
+
+		@Override
+		public String toString() {
+			return "AcpIdentityContext.NONE";
+		}
+
+	};
+
 	private AcpIdentityContext() {
 	}
 
@@ -53,13 +66,16 @@ public final class AcpIdentityContext {
 	}
 
 	/**
-	 * Returns {@code context} with {@code identity} put in, or taken out for null.
+	 * Returns {@code context} with {@code identity} put in. For null, the context says that the
+	 * call is sent for no one: {@link #read} finds none in it, and {@link #resolve} returns none
+	 * without asking a capture, so a call whose sender has been decided keeps it whichever thread
+	 * later sends it.
 	 * @param context the context
-	 * @param identity the identity, or null to remove one
+	 * @param identity the identity, or null for no one
 	 * @return the new context
 	 */
 	public static Context put(Context context, @Nullable AcpIdentity identity) {
-		return (identity != null) ? context.put(KEY, identity) : context.delete(KEY);
+		return context.put(KEY, (identity != null) ? identity : NONE);
 	}
 
 	/**
@@ -76,22 +92,19 @@ public final class AcpIdentityContext {
 	 * Finds who a call is sent for, the way the SDK's clients do when a call starts: the identity in
 	 * the call's Reactor context; else the one the calling thread runs for ({@link #current()});
 	 * else, with a capture, the one it reads from the call's Reactor context, or else from the
-	 * calling thread, which it reads at once. Call it when the call is subscribed, on the subscribing
-	 * thread.
+	 * calling thread, which it reads at once. A context or thread that runs for no one
+	 * ({@link #put} or {@link #callAs} with null) finds none and asks no capture. Call it when the
+	 * call is subscribed, on the subscribing thread.
 	 * @param context the Reactor context of the call
 	 * @param capture the client's capture, or null for none
 	 * @return a {@code Mono} emitting the identity, or completing empty when there is none
 	 */
 	public static Mono<AcpIdentity> resolve(ContextView context, @Nullable AcpIdentityCapture capture) {
-		Optional<AcpIdentity> inContext = read(context);
-		if (inContext.isPresent()) {
-			return Mono.just(inContext.get());
+		Object decided = decided(context);
+		if (decided instanceof AcpIdentity identity) {
+			return Mono.just(identity);
 		}
-		AcpIdentity onThread = current();
-		if (onThread != null) {
-			return Mono.just(onThread);
-		}
-		if (capture == null) {
+		if (decided != null || capture == null) {
 			return Mono.empty();
 		}
 		// Read now: the calling thread's security context may be gone by the time a reactive
@@ -99,6 +112,31 @@ public final class AcpIdentityContext {
 		AcpIdentity captured = capture.capture();
 		Mono<AcpIdentity> reactive = capture.capture(context);
 		return (captured != null) ? reactive.defaultIfEmpty(captured) : reactive;
+	}
+
+	/**
+	 * Finds who a call sent now from this thread is for, outside a Reactor chain, the way the SDK's
+	 * clients do for a call that carries no Reactor context: the identity this thread runs for
+	 * ({@link #current()}); else, unless the thread runs for no one, the one {@code capture} reads
+	 * from this thread. A capture's reactive read is not asked.
+	 * @param capture the client's capture, or null for none
+	 * @return the identity, or null when there is none
+	 */
+	public static @Nullable AcpIdentity resolveOnThread(@Nullable AcpIdentityCapture capture) {
+		Object decided = HandlerContexts.current().getOrDefault(KEY, null);
+		if (decided instanceof AcpIdentity identity) {
+			return identity;
+		}
+		return (decided != null || capture == null) ? null : capture.capture();
+	}
+
+	/**
+	 * The identity, or {@link #NONE}, that a call's Reactor context or else the calling thread has
+	 * decided on; null when neither has.
+	 */
+	private static @Nullable Object decided(ContextView context) {
+		Object inContext = context.getOrDefault(KEY, null);
+		return (inContext != null) ? inContext : HandlerContexts.current().getOrDefault(KEY, null);
 	}
 
 	/**
@@ -112,7 +150,8 @@ public final class AcpIdentityContext {
 
 	/**
 	 * Runs {@code call} on this thread as {@code identity}: {@link #current()} returns it, and
-	 * every call the in-process client sends from inside, synchronous or reactive, carries it.
+	 * every call the in-process client sends from inside, synchronous or reactive, carries it. With
+	 * null, those calls are sent for no one: the client asks no capture for them.
 	 * @param <T> the result type
 	 * @param identity the identity, or null to run as none
 	 * @param call what to run

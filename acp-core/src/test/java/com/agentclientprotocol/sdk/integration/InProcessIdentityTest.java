@@ -189,6 +189,37 @@ class InProcessIdentityTest {
 	}
 
 	@Test
+	void theClientSaysWhoACallSentNowWouldGoAsAndACallForNoOneGoesForNoOne() throws Exception {
+		List<String> seen = new CopyOnWriteArrayList<>();
+		agent(AcpAgent.sync(pair.agentTransport()).promptHandler((request, context) -> {
+			AcpIdentity identity = context.getIdentity();
+			seen.add((identity != null) ? identity.subject() : "no one");
+			return PromptResponse.endTurn();
+		}));
+		AcpSyncClient client = client();
+		AcpAsyncClient async = client.async();
+
+		assertThat(client.currentIdentity()).isNull();
+		assertThat(as(BOB, client::currentIdentity)).isEqualTo(BOB);
+		assertThat(as(BOB, async::currentIdentity)).isEqualTo(BOB);
+		assertThat(as(BOB, () -> AcpIdentityContext.callAs(ALICE, client::currentIdentity))).isEqualTo(ALICE);
+		assertThat(as(BOB, () -> AcpIdentityContext.callAs(null, client::currentIdentity))).isNull();
+
+		// a session with no owner admits anyone; the thread is signed in as Bob, but the first three
+		// calls were decided to be for no one
+		String sessionId = client.newSession(new AcpSchema.NewSessionRequest("/work", List.of())).sessionId();
+		as(BOB, () -> AcpIdentityContext.callAs(null, () -> client.prompt(prompt(sessionId))));
+		as(BOB, () -> AcpIdentityContext.callAs(null,
+				() -> async.prompt(prompt(sessionId), new CancellationSignal()).block(TIMEOUT)));
+		as(BOB, () -> async.prompt(prompt(sessionId), new CancellationSignal())
+			.contextWrite(context -> AcpIdentityContext.put(context, null))
+			.block(TIMEOUT));
+		as(BOB, () -> client.prompt(prompt(sessionId)));
+
+		assertThat(seen).containsExactly("no one", "no one", "no one", "bob");
+	}
+
+	@Test
 	void concurrentUsersNeverSeeEachOthersIdentity() throws Exception {
 		List<String> mismatches = new CopyOnWriteArrayList<>();
 		agent(AcpAgent.sync(pair.agentTransport()).promptHandler((request, context) -> {

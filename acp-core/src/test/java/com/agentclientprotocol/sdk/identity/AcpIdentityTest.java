@@ -104,6 +104,29 @@ class AcpIdentityTest {
 	}
 
 	@Test
+	void aCallDecidedToBeForNoOneAsksNoCapture() throws Exception {
+		AcpIdentity bob = AcpIdentity.of("bob");
+		AcpIdentity alice = AcpIdentity.of("alice");
+		AcpIdentityCapture capture = () -> bob;
+		Context none = AcpIdentityContext.put(Context.empty(), null);
+
+		assertThat(AcpIdentityContext.read(none)).isEmpty();
+		assertThat(AcpIdentityContext.resolve(none, capture).block()).isNull();
+		assertThat(AcpIdentityContext.callAs(null, () -> AcpIdentityContext.resolve(Context.empty(), capture).block()))
+			.isNull();
+		// the call's own context wins over the thread's
+		assertThat(AcpIdentityContext.callAs(alice, () -> AcpIdentityContext.resolve(none, capture).block())).isNull();
+		assertThat(AcpIdentityContext.callAs(null,
+				() -> AcpIdentityContext.resolve(AcpIdentityContext.with(alice), capture).block()))
+			.isEqualTo(alice);
+
+		assertThat(AcpIdentityContext.resolveOnThread(capture)).isEqualTo(bob);
+		assertThat(AcpIdentityContext.resolveOnThread(null)).isNull();
+		assertThat(AcpIdentityContext.callAs(alice, () -> AcpIdentityContext.resolveOnThread(capture))).isEqualTo(alice);
+		assertThat(AcpIdentityContext.callAs(null, () -> AcpIdentityContext.resolveOnThread(capture))).isNull();
+	}
+
+	@Test
 	void ownersAreRecordedAndTheDefaultCheckAdmitsOnlyThem() {
 		AcpSessionOwners owners = new AcpSessionOwners();
 		AcpIdentity bob = AcpIdentity.of("bob");

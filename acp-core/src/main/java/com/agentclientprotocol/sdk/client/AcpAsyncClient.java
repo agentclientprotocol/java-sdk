@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
 import com.agentclientprotocol.sdk.capabilities.NegotiatedCapabilities;
 import com.agentclientprotocol.sdk.error.AcpVersionException;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.identity.AcpIdentityCapture;
 import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.spec.AcpClientTransport;
@@ -606,6 +607,25 @@ public class AcpAsyncClient {
 	}
 
 	/**
+	 * Returns who a call sent now from this thread would be sent for, with no Reactor context: the
+	 * identity this thread runs for ({@link AcpIdentityContext#current()}), or else the one the
+	 * client's {@link AcpIdentityCapture} reads from this thread, as a call does when it starts
+	 * ({@link AcpIdentityContext#resolveOnThread}). Use it to remember the sender of a call that
+	 * will be sent later from another thread, and send it then as that user, for example inside
+	 * {@link AcpIdentityContext#runAs}; the turn queue (acp-turn-queue) does this for a prompt that
+	 * waits for its turn. An identity a reactive call carries in its own Reactor context is not
+	 * seen here.
+	 * @return the identity, or null when a call sent now would carry none
+	 */
+	public @Nullable AcpIdentity currentIdentity() {
+		return AcpIdentityContext.resolveOnThread(identityCapture());
+	}
+
+	private @Nullable AcpIdentityCapture identityCapture() {
+		return (session instanceof AcpClientSession clientSession) ? clientSession.identityCapture() : null;
+	}
+
+	/**
 	 * Sends a prompt as {@link #prompt(AcpSchema.PromptRequest)} does, and stops its turn when
 	 * {@code stop} is cancelled: the client then sends {@code session/cancel} for the prompt's
 	 * session ({@link #cancel}), once, and keeps waiting for the agent's answer, which ACP requires
@@ -630,8 +650,7 @@ public class AcpAsyncClient {
 		Assert.notNull(stop, "Cancellation signal must not be null");
 		// Found once, when the call starts: the session/cancel a later stop sends, from whatever
 		// thread, is the prompt's own and goes as the same user.
-		AcpIdentityCapture capture = (session instanceof AcpClientSession clientSession)
-				? clientSession.identityCapture() : null;
+		AcpIdentityCapture capture = identityCapture();
 		return Mono.deferContextual(ctx -> AcpIdentityContext.resolve(ctx, capture)
 			.map(Optional::of)
 			.defaultIfEmpty(Optional.empty()))
