@@ -12,6 +12,7 @@ import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.agent.transport.InMemoryTransportPair;
 import io.micronaut.context.ApplicationContext;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static com.agentclientprotocol.sdk.micronaut.Eventually.eventually;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Starting and stopping with the application context: the transport's end closes the
  * context, closing the context closes the agent, and the "exactly one agent" rule.
  */
+@Tag("without-http-server")
 class AcpAgentLifecycleTest {
 
 	@Test
@@ -83,7 +85,7 @@ class AcpAgentLifecycleTest {
 		try (ApplicationContext context = ApplicationContext.run(Map.of(TestAgents.IN_MEMORY, "true"))) {
 			AcpAgentRuntime runtime = context.getBean(AcpAgentRuntime.class);
 			assertThat(runtime.isRunning()).isFalse();
-			assertThat(runtime.port()).isEmpty();
+			assertThat(runtime.endpoint()).isNull();
 			assertThat(threadNamed("acp-agent-await")).isFalse();
 		}
 	}
@@ -109,8 +111,8 @@ class AcpAgentLifecycleTest {
 
 	/**
 	 * Closing a stdio (or application-transport) agent waits at most
-	 * {@code acp.agent.shutdown-timeout}, 10 seconds by default, whatever the HTTP listener's
-	 * {@code acp.agent.transport.http.shutdown-timeout} says; the listener's close keeps its own
+	 * {@code acp.agent.shutdown-timeout}, 10 seconds by default, whatever the HTTP endpoint's
+	 * {@code acp.agent.transport.http.shutdown-timeout} says; the endpoint's close keeps its own
 	 * bound, that timeout plus 5 seconds.
 	 */
 	@Test

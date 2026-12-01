@@ -139,6 +139,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent is built (`IllegalStateException`), not when the bean is added (`IllegalArgumentException`).
 - **A client with an identity adds the derived caller to its session requests and answers** (see Added); a client
   without one sends as before.
+- **Breaking: Micronaut serves ACP over HTTP on its own HTTP server, behind its filters.** With
+  `acp.agent.transport.type=http` (or `websocket`), acp-micronaut mounts the endpoint as a route of the
+  application's Micronaut server at `acp.agent.transport.http.path` (`/acp`), on `micronaut.server.port`:
+  Streamable HTTP and WebSocket upgrades on one path. `micronaut-security`, CORS, TLS and metrics apply to it
+  as to any route; an anonymous request or handshake to a protected `/acp` is answered 401 before the endpoint
+  sees it, and handler methods receive the authenticated user as their `java.security.Principal`. Before, the
+  SDK's own Jetty listener served it on a separate port without authentication, the 0.82.0 known issue. The
+  application adds `io.micronaut:micronaut-http-server-netty`, `io.micronaut:micronaut-websocket` and JSON
+  support (`micronaut-serde-jackson`) in place of `acp-streamable-http-jetty`, which acp-micronaut no longer
+  declares; without them the startup fails naming the modules. Removed without replacement: the
+  `acp.agent.transport.http.listener.host`, `.port` and `.max-concurrent-streams-per-connection` properties
+  (`AcpAgentConfiguration.Transport.Http.getListener()`/`setListener()` and the `Listener` class), and
+  `AcpAgentRuntime.port()`; read the port from Micronaut's `EmbeddedServer.getPort()`. Micronaut's own limits
+  apply first: `micronaut.server.max-request-size` (10MB by default) bounds a POST body, a WebSocket message
+  above 16MB is closed with 1009, and Micronaut's idle timeouts (5 minutes) close an idle WebSocket. On
+  shutdown, open SSE streams still end with the endpoint's closing comment; Micronaut closes its WebSocket
+  connections itself when its server stops, before any application hook, so a WebSocket client sees the
+  connection drop (1006) rather than 1001. The in-process and stdio transports are unchanged, except that
+  the runtime now registers its SIGTERM hook (close the agent, then the context) also when an embedded server
+  bean exists; Micronaut's own hook covers only a server `Micronaut.run` started, and the context closes once
+  when both run. A stdio agent that also has the server on its classpath should start its context without
+  `Micronaut.run`, as `acp-micronaut-sample` now does: a started server holds the process for Netty's
+  two-second shutdown quiet period after the input ends.
 - **Breaking: `AcpAgentSettings` has a new component, `userResponseTimeout`, after `requestTimeout`.** Code
   that calls the record's constructor directly adds the argument (`null` keeps the SDK default); code that
   uses `AcpAgentSettings.builder()` is unaffected.

@@ -29,8 +29,8 @@
     <!-- The Micronaut platform BOM is imported here, in the Micronaut modules only, never in
          the SDK parent or the SDK BOM. An import in this pom outranks the parent's imported
          BOMs, so the SDK's own BOMs are imported again first (the first import wins): the
-         Micronaut modules run on the SDK's pinned Reactor, Jackson, Jetty and JUnit, not on
-         the older ones the platform manages (Reactor 3.7, Jackson 2.21, Jetty 12.1.2). -->
+         Micronaut modules run on the SDK's pinned Reactor, Jackson and JUnit, not on the older
+         ones the platform manages (Reactor 3.7, Jackson 2.21). -->
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -48,32 +48,11 @@
                 <scope>import</scope>
             </dependency>
             <dependency>
-                <groupId>org.eclipse.jetty</groupId>
-                <artifactId>jetty-bom</artifactId>
-                <version>${jetty.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>org.eclipse.jetty.ee10</groupId>
-                <artifactId>jetty-ee10-bom</artifactId>
-                <version>${jetty.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <dependency>
                 <groupId>org.junit</groupId>
                 <artifactId>junit-bom</artifactId>
                 <version>${junit.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
-            </dependency>
-            <!-- The Servlet API Jetty 12.1's ee10 servlet (acp-streamable-http-jetty) is built
-                 on; the platform would otherwise bring 6.1. -->
-            <dependency>
-                <groupId>jakarta.servlet</groupId>
-                <artifactId>jakarta.servlet-api</artifactId>
-                <version>6.0.0</version>
             </dependency>
             <!-- logback-classic comes from the parent at logback.version; the platform would
                  otherwise pair it with an older logback-core. -->
@@ -122,6 +101,28 @@
         <dependency>
             <groupId>io.micronaut.test</groupId>
             <artifactId>micronaut-test-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- The secured HTTP acceptance test: Micronaut's HTTP server, its JSON support, and
+             micronaut-security in front of the ACP path. -->
+        <dependency>
+            <groupId>io.micronaut</groupId>
+            <artifactId>micronaut-http-server-netty</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.micronaut</groupId>
+            <artifactId>micronaut-websocket</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.micronaut.serde</groupId>
+            <artifactId>micronaut-serde-jackson</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.micronaut.security</groupId>
+            <artifactId>micronaut-security</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

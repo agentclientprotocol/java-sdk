@@ -33,8 +33,6 @@ class AcpAgentConfigurationTest {
 			assertThat(config.getShutdownTimeout()).isEqualTo(Duration.ofSeconds(10));
 			assertThat(config.getTransport().getType()).isEqualTo(AcpTransportType.STDIO);
 			AcpAgentConfiguration.Transport.Http http = config.getTransport().getHttp();
-			assertThat(http.getListener().getPort()).isEqualTo(8080);
-			assertThat(http.getListener().getHost()).isNull();
 			assertThat(http.getAllowedOrigins()).isEmpty();
 			assertThat(http.getPath()).isEqualTo("/acp");
 			assertThat(http.getMaxPostBodySize()).isNull();
@@ -43,10 +41,9 @@ class AcpAgentConfigurationTest {
 			assertThat(http.getMaxPendingSseEvents()).isNull();
 			assertThat(http.getMaxWebSocketPendingFrames()).isNull();
 			assertThat(http.getMaxProvisionalSessions()).isNull();
-			assertThat(http.getListener().getMaxConcurrentStreamsPerConnection()).isNull();
 			assertThat(http.getShutdownTimeout()).isNull();
 			// unset limits keep the SDK's defaults
-			assertThat(config.toSettings().toOptions(true)).isEqualTo(StreamableHttpAcpAgentTransportOptions.defaults());
+			assertThat(config.toSettings().toOptions(false)).isEqualTo(StreamableHttpAcpAgentTransportOptions.defaults());
 		}
 	}
 
@@ -57,7 +54,7 @@ class AcpAgentConfigurationTest {
 				Map.entry("acp.agent.cancel-grace-period", "3s"),
 				Map.entry("acp.agent.max-prompt-duration", "2m"),
 				Map.entry("acp.agent.shutdown-on-transport-end", "false"), Map.entry("acp.agent.shutdown-timeout", "6s"),
-				Map.entry("acp.agent.transport.type", "http"), Map.entry("acp.agent.transport.http.listener.port", "9123"),
+				Map.entry("acp.agent.transport.type", "http"),
 				Map.entry("acp.agent.transport.http.path", "/agents/acp"),
 				Map.entry("acp.agent.transport.http.max-post-body-size", "2MB"),
 				Map.entry("acp.agent.transport.http.keep-alive-interval", "20s"),
@@ -65,11 +62,9 @@ class AcpAgentConfigurationTest {
 				Map.entry("acp.agent.transport.http.max-pending-sse-events", "12"),
 				Map.entry("acp.agent.transport.http.max-web-socket-pending-frames", "13"),
 				Map.entry("acp.agent.transport.http.max-provisional-sessions", "14"),
-				Map.entry("acp.agent.transport.http.listener.max-concurrent-streams-per-connection", "15"),
 				Map.entry("acp.agent.transport.http.shutdown-timeout", "4s"),
 				Map.entry("acp.agent.transport.http.web-socket-idle-timeout", "45m"),
 				Map.entry("acp.agent.transport.http.initialize-timeout", "9s"),
-				Map.entry("acp.agent.transport.http.listener.host", "0.0.0.0"),
 				Map.entry("acp.agent.transport.http.allowed-origins", "https://a.example,https://b.example"));
 		try (ApplicationContext context = ApplicationContext.run(properties)) {
 			AcpAgentConfiguration config = context.getBean(AcpAgentConfiguration.class);
@@ -83,31 +78,29 @@ class AcpAgentConfigurationTest {
 			assertThat(config.getShutdownTimeout()).isEqualTo(Duration.ofSeconds(6));
 			assertThat(config.getTransport().getType()).isEqualTo(AcpTransportType.HTTP);
 			AcpAgentConfiguration.Transport.Http http = config.getTransport().getHttp();
-			assertThat(http.getListener().getPort()).isEqualTo(9123);
 			assertThat(http.getPath()).isEqualTo("/agents/acp");
 
-			StreamableHttpAcpAgentTransportOptions options = config.toSettings().toOptions(true);
+			StreamableHttpAcpAgentTransportOptions options = config.toSettings().toOptions(false);
 			assertThat(options.maxPostBodyBytes()).isEqualTo(2L * 1024 * 1024);
 			assertThat(options.keepAliveInterval()).isEqualTo(Duration.ofSeconds(20));
 			assertThat(options.mailboxCapacity()).isEqualTo(11);
 			assertThat(options.maxPendingSseEvents()).isEqualTo(12);
 			assertThat(options.maxWebSocketPendingFrames()).isEqualTo(13);
 			assertThat(options.maxProvisionalSessions()).isEqualTo(14);
-			assertThat(options.maxConcurrentStreamsPerConnection()).isEqualTo(15);
 			assertThat(options.shutdownTimeout()).isEqualTo(Duration.ofSeconds(4));
 			assertThat(options.webSocketIdleTimeout()).isEqualTo(Duration.ofMinutes(45));
 			assertThat(options.initializeTimeout()).isEqualTo(Duration.ofSeconds(9));
-			assertThat(options.host()).isEqualTo("0.0.0.0");
 			assertThat(options.allowedOrigins()).containsExactlyInAnyOrder("https://a.example", "https://b.example");
 		}
 	}
 
 	/**
-	 * The listener's own keys sit under {@code acp.agent.transport.http.listener}, as in Spring Boot
-	 * and {@code acp-integration}; the keys every host of the endpoint reads stay one level up.
+	 * Micronaut has no SDK listener of its own: the endpoint is on Micronaut's server, so the
+	 * {@code acp.agent.transport.http.listener.*} keys of Spring Boot and {@code acp-integration}
+	 * bind to nothing here, and the settings keep the defaults.
 	 */
 	@Test
-	void listenerKeysSitUnderListener() {
+	void theListenerKeysBindToNothing() {
 		Map<String, Object> properties = Map.of("acp.agent.enabled", "false",
 				"acp.agent.transport.http.listener.host", "0.0.0.0", "acp.agent.transport.http.listener.port", "9124",
 				"acp.agent.transport.http.listener.max-concurrent-streams-per-connection", "16");
@@ -116,9 +109,7 @@ class AcpAgentConfigurationTest {
 				.toSettings()
 				.http()
 				.listener();
-			assertThat(listener.host()).isEqualTo("0.0.0.0");
-			assertThat(listener.port()).isEqualTo(9124);
-			assertThat(listener.maxConcurrentStreamsPerConnection()).isEqualTo(16);
+			assertThat(listener).isEqualTo(AcpAgentSettings.builder().build().http().listener());
 		}
 	}
 

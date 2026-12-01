@@ -13,9 +13,9 @@ import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.transport.WebSocketAcpClientTransport;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
-import com.agentclientprotocol.sdk.micronaut.agent.AcpAgentRuntime;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.runtime.server.EmbeddedServer;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
@@ -25,17 +25,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** The sample agent in-process, over WebSocket, with a configured greeting. */
 @MicronautTest
 @Property(name = "acp.agent.transport.type", value = "http")
-@Property(name = "acp.agent.transport.http.listener.port", value = "0")
 @Property(name = "sample.prefix", value = "hi: ")
 class EchoAgentTest {
 
 	@Inject
-	AcpAgentRuntime runtime;
+	EmbeddedServer server;
 
 	@Test
 	void answersOverWebSocketWithTheConfiguredPrefix() {
 		List<String> chunks = new CopyOnWriteArrayList<>();
-		URI uri = URI.create("ws://localhost:" + runtime.port().orElseThrow() + "/acp");
+		URI uri = URI.create("ws://localhost:" + server.getPort() + "/acp");
 		AcpSyncClient client = AcpClient.sync(new WebSocketAcpClientTransport(uri, AcpJsonMapper.createDefault()))
 			.requestTimeout(Duration.ofSeconds(10))
 			.sessionUpdateHandler(notification -> {

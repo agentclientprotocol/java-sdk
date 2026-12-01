@@ -5,7 +5,9 @@
 /**
  * An application whose {@link com.agentclientprotocol.sdk.micronaut.it.ClaimsAgent} runs in
  * process with configuration only ({@code acp.agent.transport.type=in-process}): no transport,
- * pair, client or lifecycle code, and two handler beans of its own.
+ * pair, client or lifecycle code, and two handler beans of its own. Its tests also serve the same
+ * agent over Streamable HTTP and WebSocket on Micronaut's own server, behind
+ * {@code micronaut-security}.
  *
  * <p>
  * The package is null-marked: every type is non-null unless annotated

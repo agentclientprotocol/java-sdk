@@ -1,7 +1,8 @@
 # acp-micronaut
 
-Micronaut 4 integration for the ACP Java SDK. It serves your `@AcpAgent` bean over stdio,
-Streamable HTTP or WebSocket, and it builds an ACP client from configuration. It needs Java 17+.
+Micronaut 4 integration for the ACP Java SDK. It serves your `@AcpAgent` bean over stdio, or
+over Streamable HTTP and WebSocket on Micronaut's own HTTP server, and it builds an ACP client from
+configuration. It needs Java 17+.
 
 ```xml
 <dependency>
@@ -9,13 +10,24 @@ Streamable HTTP or WebSocket, and it builds an ACP client from configuration. It
     <artifactId>acp-micronaut</artifactId>
     <version>${acp.version}</version>
 </dependency>
-<!-- Only for acp.agent.transport.type=http (Streamable HTTP and WebSocket) -->
+<!-- Only for acp.agent.transport.type=http (Streamable HTTP and WebSocket): Micronaut's own
+     server, its WebSocket API and JSON support, as in any Micronaut web application -->
 <dependency>
-    <groupId>com.agentclientprotocol</groupId>
-    <artifactId>acp-streamable-http-jetty</artifactId>
-    <version>${acp.version}</version>
+    <groupId>io.micronaut</groupId>
+    <artifactId>micronaut-http-server-netty</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.micronaut</groupId>
+    <artifactId>micronaut-websocket</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.micronaut.serde</groupId>
+    <artifactId>micronaut-serde-jackson</artifactId>
 </dependency>
 ```
+
+A stdio agent needs none of the three: without Micronaut's server on the classpath, no HTTP port
+is opened.
 
 Micronaut's annotation processor (`micronaut-inject-java`) must be on your compiler's annotation
 processor path, as in any Micronaut application.
@@ -86,13 +98,23 @@ public final class Application {
   gracefully with it.
   - **Over stdio**, the application stays up while the transport runs. When the client closes the
     agent's input and every answer has been written, the context closes and the process exits 0.
-  - **Over HTTP**, the listener runs until the application stops.
+    An application that has Micronaut's HTTP server on its classpath, to serve HTTP at other
+    times, should not start that server over stdio: `Micronaut.run` would, and the stopping
+    server's event loops then hold the process for Netty's two-second quiet period. Start the
+    context with `ApplicationContext.builder().args(args).start()` and the server only for HTTP,
+    as `acp-micronaut-sample` does.
+  - **Over HTTP**, the agent is served while Micronaut's server runs.
   - **In process**, see below.
   - **Closing.** After the agent has stopped, an `AutoCloseable` agent bean is closed.
-  - **On SIGTERM**, the agent closes gracefully. Without an embedded server, Micronaut registers no
-    shutdown hook of its own, so the runtime registers one.
-  - **Graceful shutdown.** With `micronaut.lifecycle.graceful-shutdown.enabled=true`, the HTTP
-    listener drains through Micronaut's graceful shutdown.
+  - **On SIGTERM**, the agent closes gracefully: the runtime registers a JVM shutdown hook that
+    closes the agent, then the context. It does so also beside Micronaut's own hook, which
+    `Micronaut.run` registers only for an embedded server it started; the context closes once.
+  - **Closing over HTTP.** Open SSE streams end with a closing comment and in-flight prompts
+    are cancelled, within `acp.agent.transport.http.shutdown-timeout`, so a stop never waits for
+    a stream that does not end by itself. With `micronaut.lifecycle.graceful-shutdown.enabled=true`
+    this drain runs as part of Micronaut's graceful shutdown. Micronaut closes its WebSocket
+    connections itself when its server stops, before any application hook runs, so a WebSocket
+    client sees the connection drop (1006) rather than a 1001 close frame.
 - **Over stdio, standard output is the protocol.** Turn off the banner and send every log line to
   standard error. Logback's console appender writes to standard output unless you set
   `<target>System.err</target>`.
@@ -108,14 +130,11 @@ public final class Application {
 | `acp.agent.max-prompt-duration` | `0s` (none) | a longer prompt is answered `-32800` |
 | `acp.agent.shutdown-on-transport-end` | `true` | close the context when the stdio input ends |
 | `acp.agent.shutdown-timeout` | `10s` | how long closing waits for a stdio agent's graceful close, then closes it at once |
-| `acp.agent.transport.type` | `stdio` | `stdio`, `http`, `websocket` (the same listener as `http`) or `in-process`, in any case |
-| `acp.agent.transport.http.listener.host` | loopback | the address the listener binds; unset binds `127.0.0.1` and `::1` only, `0.0.0.0` every interface (an explicit opt-in: the listener has no authentication) |
+| `acp.agent.transport.type` | `stdio` | `stdio`, `http`, `websocket` (the same as `http`: both serve Streamable HTTP and WebSocket on Micronaut's server) or `in-process`, in any case |
+| `acp.agent.transport.http.path` | `/acp` | the route on Micronaut's server; its port is `micronaut.server.port` |
 | `acp.agent.transport.http.allowed-origins` | none | browser origins accepted besides `localhost`, `127.0.0.1` and `[::1]`; any other `Origin` is answered 403, over HTTP and on the WebSocket handshake; `*` for any |
-| `acp.agent.transport.http.listener.port` | `8080` | the listener's own port; `0` for an ephemeral one (`AcpAgentRuntime.port()`) |
-| `acp.agent.transport.http.listener.max-concurrent-streams-per-connection` | SDK (1024) | HTTP/2 streams one client connection may hold open |
-| `acp.agent.transport.http.path` | `/acp` | |
-| `acp.agent.transport.http.max-post-body-size` | SDK (16MB) | e.g. `4MB` |
-| `acp.agent.transport.http.keep-alive-interval`, `mailbox-capacity`, `max-pending-sse-events`, `max-web-socket-pending-frames`, `max-provisional-sessions`, `shutdown-timeout`, `web-socket-idle-timeout` (30m: an idle WebSocket is closed with 1001), `initialize-timeout` (30s: a WebSocket without `initialize` is closed with 1008) | SDK | `StreamableHttpAcpAgentTransportOptions`; closing waits for the listener at most `shutdown-timeout` plus 5 seconds |
+| `acp.agent.transport.http.max-post-body-size` | SDK (16MB) | e.g. `4MB`; Micronaut's `micronaut.server.max-request-size` (10MB by default) applies first, and a WebSocket message above 16MB is closed with 1009 whatever this says |
+| `acp.agent.transport.http.keep-alive-interval`, `mailbox-capacity`, `max-pending-sse-events`, `max-web-socket-pending-frames`, `max-provisional-sessions`, `shutdown-timeout`, `web-socket-idle-timeout` (30m: an idle WebSocket is closed with 1001), `initialize-timeout` (30s: a WebSocket without `initialize` is closed with 1008) | SDK | `StreamableHttpAcpAgentTransportOptions`; closing waits for the endpoint at most `shutdown-timeout` plus 5 seconds |
 
 An application bean of type `AcpAgentTransport` replaces stdio. `shutdown-on-transport-end`
 applies to the stdio transport only: the end of any other never closes the context.
@@ -161,17 +180,43 @@ imported `@AcpAgent` class becomes a singleton bean as well:
 public class Application { ... }
 ```
 
-**HTTP runs on its own port.** Streamable HTTP and WebSocket are served by the SDK's Jetty
-listener (`StreamableHttpAcpAgentTransport`). It runs next to Micronaut's HTTP server if you have
-one, not inside it. It serves HTTP/1.1, cleartext HTTP/2 and WebSocket upgrades on one path.
+## Over HTTP, on Micronaut's own server
 
-**Micronaut's security does not apply to it.** Because the listener is the SDK's own server,
-Micronaut's filters, `micronaut-security` rules, CORS, TLS and metrics never see its requests. It
-binds the loopback interface by default, so only programs on the same machine can connect, and it
-refuses browser requests from foreign origins. Setting `acp.agent.transport.http.listener.host=0.0.0.0`
-exposes an endpoint without authentication to the network: put a proxy that authenticates in front
-of it. This is an interim arrangement; serving ACP on Micronaut's own server, where its security
-applies, is planned for a later release.
+```properties
+acp.agent.transport.type=http
+```
+
+With `http` (or `websocket`), the agent is a route of the application's own HTTP server: Streamable
+HTTP (POST, GET for the SSE streams, DELETE) and WebSocket upgrades on one path,
+`acp.agent.transport.http.path` (`/acp` by default), on `micronaut.server.port`. There is no second
+port and no listener of the SDK's own. Micronaut's filters run in front of it like any other
+route, so `micronaut-security`, CORS, TLS, access logs and metrics apply. Each connection gets one
+agent, created from the same `@AcpAgent` bean. The endpoint refuses browser requests from foreign
+origins (`allowed-origins`). Startup fails, naming the modules, when the application lacks
+`micronaut-http-server-netty` or `micronaut-websocket`.
+
+**Securing `/acp` with micronaut-security.** Protect the path as any other route. With HTTP basic
+authentication and an `HttpRequestAuthenticationProvider` bean of the application's:
+
+```properties
+micronaut.security.intercept-url-map[0].pattern=/acp
+micronaut.security.intercept-url-map[0].access[0]=isAuthenticated()
+```
+
+An anonymous request, or WebSocket handshake, is answered 401 before the endpoint sees it. The
+authenticated user (`HttpRequest.getUserPrincipal()`) is the connection's principal: a handler
+method of the `@AcpAgent` bean receives it as a `java.security.Principal` parameter, and the
+endpoint refuses (403) a later request on the connection from someone else. A token scheme such
+as `micronaut-security-jwt` works the same way.
+
+**Server settings that apply.** Micronaut's own limits come first: a POST body above
+`micronaut.server.max-request-size` (10MB by default) is refused by Micronaut. Micronaut closes a
+WebSocket that has read or written nothing for `micronaut.server.read-idle-timeout`,
+`write-idle-timeout` or `idle-timeout` (5 minutes each by default); raise them to keep the
+endpoint's own 30-minute WebSocket idle timeout. SSE streams send a keep-alive comment every 15
+seconds, so the idle timeouts do not close them. Micronaut compresses an SSE stream when the client
+accepts gzip; each event is still flushed as it is written. The routes run on the event loop and
+never block; keep `micronaut.server.thread-selection` at its default (`MANUAL`) or `AUTO`.
 
 ## A client
 
@@ -211,7 +256,7 @@ that logger to `WARN` in `logback.xml` to silence it.
 
 ## Dependencies
 
-The Micronaut modules import the Micronaut 4.10 platform BOM. The SDK's Reactor, Jackson, Jetty
+The Micronaut modules import the Micronaut 4.10 platform BOM. The SDK's Reactor, Jackson
 and JUnit versions take precedence over it. The JSON wire format is the SDK's own Jackson mapper,
 not Micronaut Serialization.
 

@@ -145,6 +145,36 @@ final class TestAgents {
 
 	}
 
+	static final String GATED = "test.agent.gated";
+
+	/**
+	 * An agent whose prompt sends one chunk, then waits for the test to open its gate before it
+	 * sends the second and answers: the first chunk reaching the client before the answer shows
+	 * that the stream carries each event as it is written.
+	 */
+	@Singleton
+	@AcpAgent
+	@Requires(property = GATED, value = "true")
+	static class GatedAgent {
+
+		final java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+
+		@NewSession
+		AcpSchema.NewSessionResponse newSession(AcpSchema.NewSessionRequest request) {
+			return new AcpSchema.NewSessionResponse(UUID.randomUUID().toString(), null, null);
+		}
+
+		@Prompt
+		AcpSchema.PromptResponse prompt(AcpSchema.PromptRequest request, SyncPromptContext context)
+				throws InterruptedException {
+			context.sendMessage("before the gate");
+			gate.await(30, java.util.concurrent.TimeUnit.SECONDS);
+			context.sendMessage("after the gate");
+			return AcpSchema.PromptResponse.endTurn();
+		}
+
+	}
+
 	/** A second agent, for the "exactly one" rule. */
 	@Singleton
 	@AcpAgent

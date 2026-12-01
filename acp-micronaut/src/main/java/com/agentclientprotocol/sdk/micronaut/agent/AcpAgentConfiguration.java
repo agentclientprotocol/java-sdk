@@ -16,8 +16,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The {@code acp.agent.*} configuration properties: how the application's {@code @AcpAgent} bean is
- * served. They choose the transport (stdio by default, or the SDK's Streamable HTTP listener), and
- * set the agent's timeouts and the listener's port, path and limits. {@link AcpAgentRuntime} reads
+ * served. They choose the transport (stdio by default, or Streamable HTTP and WebSocket on
+ * Micronaut's own HTTP server), and set the agent's timeouts and the endpoint's path and limits. {@link AcpAgentRuntime} reads
  * them when the application context starts. Every property has a default, so an application that
  * declares an {@code @AcpAgent} bean and nothing else serves it over stdio.
  *
@@ -30,9 +30,6 @@ import org.jspecify.annotations.Nullable;
  * acp.agent.shutdown-on-transport-end    true    close the context when stdio input ends
  * acp.agent.shutdown-timeout             10s     closing waits this long for a stdio agent
  * acp.agent.transport.type               stdio   stdio | http | websocket
- * acp.agent.transport.http.listener.host (unset) loopback only; 0.0.0.0 for every interface
- * acp.agent.transport.http.listener.port 8080    0 for an ephemeral port
- * acp.agent.transport.http.listener.max-concurrent-streams-per-connection   (unset: the SDK default)
  * acp.agent.transport.http.allowed-origins (none) browser origins accepted besides loopback
  * acp.agent.transport.http.path          /acp
  * acp.agent.transport.http.max-post-body-size, keep-alive-interval, mailbox-capacity,
@@ -182,7 +179,7 @@ public class AcpAgentConfiguration {
 	 * ({@code acp.agent.shutdown-on-transport-end}): for stdio, when the client closes the agent's
 	 * standard input and every answer has been written. Default {@code true}, so the process exits
 	 * with its client. It applies to a stdio transport only, never to the in-process transport,
-	 * another {@code AcpAgentTransport} bean of the application's own, or the HTTP listener. Maps to
+	 * another {@code AcpAgentTransport} bean of the application's own, or HTTP. Maps to
 	 * {@link AcpAgentSettings#shutdownOnTransportEnd()}.
 	 * @return whether the context closes at transport end
 	 */
@@ -205,7 +202,7 @@ public class AcpAgentConfiguration {
 	 * ({@code acp.agent.shutdown-timeout}). Default 10 seconds
 	 * ({@link #DEFAULT_SHUTDOWN_TIMEOUT}), as long as the SDK's graceful close takes at most, so a
 	 * longer value changes nothing. It applies to a single transport (stdio, or an
-	 * {@code AcpAgentTransport} bean of the application's own); the HTTP listener has its own,
+	 * {@code AcpAgentTransport} bean of the application's own); the HTTP endpoint has its own,
 	 * {@code acp.agent.transport.http.shutdown-timeout}. Spring Boot and Quarkus have no such
 	 * property: they wait at most 30 seconds.
 	 * @return the shutdown timeout
@@ -240,7 +237,7 @@ public class AcpAgentConfiguration {
 
 	/**
 	 * Returns these properties as the SDK's framework-neutral {@link AcpAgentSettings}, which
-	 * {@link AcpAgentRuntime} passes to {@code acp-integration}. A listener limit left unset stays
+	 * {@link AcpAgentRuntime} passes to {@code acp-integration}. An endpoint limit left unset stays
 	 * unset ({@code null}), so the SDK applies its default. Each call builds new settings from the
 	 * current values.
 	 * @return the settings
@@ -265,16 +262,13 @@ public class AcpAgentConfiguration {
 			.shutdownTimeout(http.getShutdownTimeout())
 			.webSocketIdleTimeout(http.getWebSocketIdleTimeout())
 			.initializeTimeout(http.getInitializeTimeout())
-			.listenerHost(http.getListener().getHost())
 			.allowedOrigins(http.getAllowedOrigins())
-			.listenerPort(http.getListener().getPort())
-			.maxConcurrentStreamsPerConnection(http.getListener().getMaxConcurrentStreamsPerConnection())
 			.build();
 	}
 
 	/**
 	 * The {@code acp.agent.transport.*} properties: which transport serves the agent, and the
-	 * Streamable HTTP listener's settings ({@link Http}).
+	 * Streamable HTTP endpoint's settings ({@link Http}).
 	 */
 	@ConfigurationProperties("transport")
 	public static class Transport {
@@ -290,10 +284,11 @@ public class AcpAgentConfiguration {
 		 * <li>{@code stdio} (the default): the agent reads standard input and writes standard
 		 * output. An application bean of type {@code AcpAgentTransport} is used instead of
 		 * stdio.</li>
-		 * <li>{@code http}: the SDK's Streamable HTTP listener, which also accepts WebSocket
-		 * upgrades on its path. It needs {@code acp-streamable-http-jetty} on the classpath;
-		 * without it the startup fails naming the module.</li>
-		 * <li>{@code websocket}: the same listener as {@code http}.</li>
+		 * <li>{@code http}: Streamable HTTP on Micronaut's own HTTP server, which also accepts
+		 * WebSocket upgrades on the same path. It needs Micronaut's HTTP server and WebSocket
+		 * API ({@code micronaut-http-server-netty} and {@code micronaut-websocket}); without
+		 * them the startup fails naming the modules.</li>
+		 * <li>{@code websocket}: the same as {@code http}.</li>
 		 * <li>{@code in-process}: in the application's own JVM, to its own {@code AcpSyncClient},
 		 * initialized once the agent has started.</li>
 		 * </ul>
@@ -313,7 +308,7 @@ public class AcpAgentConfiguration {
 		}
 
 		/**
-		 * Returns the Streamable HTTP listener's properties, {@code acp.agent.transport.http.*}.
+		 * Returns the Streamable HTTP endpoint's properties, {@code acp.agent.transport.http.*}.
 		 * @return the HTTP properties
 		 */
 		public Http getHttp() {
@@ -321,7 +316,7 @@ public class AcpAgentConfiguration {
 		}
 
 		/**
-		 * Replaces the Streamable HTTP listener's properties.
+		 * Replaces the Streamable HTTP endpoint's properties.
 		 * @param http the HTTP properties
 		 */
 		public void setHttp(Http http) {
@@ -329,16 +324,18 @@ public class AcpAgentConfiguration {
 		}
 
 		/**
-		 * The {@code acp.agent.transport.http.*} properties: the Streamable HTTP listener that
+		 * The {@code acp.agent.transport.http.*} properties: the Streamable HTTP endpoint that
 		 * serves the agent when {@code acp.agent.transport.type} is {@code http} or
-		 * {@code websocket}. It is the SDK's own Jetty listener on its own port, beside Micronaut's
-		 * HTTP server if the application has one, not inside it. It serves HTTP/1.1, cleartext
-		 * HTTP/2 and WebSocket upgrades on {@code path}, with one agent per connection.
+		 * {@code websocket}. It is a route of Micronaut's own HTTP server, on the server's port
+		 * ({@code micronaut.server.port}) and behind its filters, so {@code micronaut-security},
+		 * CORS, TLS and metrics apply to it as to any route. It serves Streamable HTTP and
+		 * WebSocket upgrades on {@code path}, with one agent per connection.
 		 *
-		 * <p>The limits bound every buffer the listener keeps for a client. Each one left unset
+		 * <p>The limits bound every buffer the endpoint keeps for a client. Each one left unset
 		 * keeps the SDK's default, which its getter names; together they map to
-		 * {@code StreamableHttpAcpAgentTransportOptions}, the options of
-		 * {@code acp-streamable-http-jetty}'s listener.
+		 * {@code StreamableHttpAcpAgentTransportOptions}, the endpoint's options. Micronaut's own
+		 * server limits apply first: {@code micronaut.server.max-request-size} (10 MB by default)
+		 * bounds a POST body, and its idle timeouts close an idle connection.
 		 */
 		@ConfigurationProperties("http")
 		public static class Http {
@@ -365,10 +362,9 @@ public class AcpAgentConfiguration {
 
 			private @Nullable Duration initializeTimeout;
 
-			private Listener listener = new Listener();
 
 			/**
-			 * Returns the browser origins the listener accepts besides the loopback ones
+			 * Returns the browser origins the endpoint accepts besides the loopback ones
 			 * ({@code acp.agent.transport.http.allowed-origins}), such as
 			 * {@code https://app.example.com}, or {@code *} for any. A request without an
 			 * {@code Origin} header, or from {@code http(s)://localhost}, {@code 127.0.0.1} or
@@ -411,8 +407,10 @@ public class AcpAgentConfiguration {
 			 * Returns the largest message accepted from a client, in bytes
 			 * ({@code acp.agent.transport.http.max-post-body-size}). A larger POST body is answered
 			 * 413, and a larger WebSocket text message closes the connection. Default: unset, which
-			 * keeps the SDK's default of 16 MB. Maps to the transport option
-			 * {@code maxPostBodyBytes}.
+			 * keeps the SDK's default of 16 MB. Micronaut's own limits apply first: a POST body
+			 * larger than {@code micronaut.server.max-request-size} (10 MB by default) is refused
+			 * by Micronaut, and a WebSocket message larger than 16 MB closes the socket with 1009
+			 * whatever this says. Maps to the transport option {@code maxPostBodyBytes}.
 			 * @return the size, or {@code null} for the SDK's default
 			 */
 			public @Nullable Long getMaxPostBodySize() {
@@ -532,11 +530,11 @@ public class AcpAgentConfiguration {
 			}
 
 			/**
-			 * Returns how long closing the listener waits for its connections' agents to close
+			 * Returns how long closing the endpoint waits for its connections' agents to close
 			 * before it closes the rest at once
 			 * ({@code acp.agent.transport.http.shutdown-timeout}). Default: unset, which keeps the
-			 * SDK's default of 5 seconds. Closing the application context waits for the listener at
-			 * most this long plus 5 seconds. Only the listener reads it: a stdio agent's close is
+			 * SDK's default of 5 seconds. Closing the application context waits for the endpoint at
+			 * most this long plus 5 seconds. Only the endpoint reads it: a stdio agent's close is
 			 * bounded by {@code acp.agent.shutdown-timeout}. Maps to the transport option
 			 * {@code shutdownTimeout}.
 			 * @return the timeout, or {@code null} for the SDK's default
@@ -546,7 +544,7 @@ public class AcpAgentConfiguration {
 			}
 
 			/**
-			 * Sets how long closing the listener waits for its connections to close gracefully;
+			 * Sets how long closing the endpoint waits for its connections to close gracefully;
 			 * unset keeps the SDK default, 5 seconds.
 			 * @param shutdownTimeout the timeout; positive
 			 */
@@ -558,7 +556,10 @@ public class AcpAgentConfiguration {
 			 * Returns how long a WebSocket connection may pass no frame in either direction before
 			 * the endpoint closes it with 1001
 			 * ({@code acp.agent.transport.http.web-socket-idle-timeout}). Default: unset, which
-			 * keeps the SDK's default of 30 minutes. Maps to the transport option
+			 * keeps the SDK's default of 30 minutes. Micronaut closes a WebSocket with 1001 itself
+			 * when it has read or written nothing for {@code micronaut.server.read-idle-timeout},
+			 * {@code write-idle-timeout} or {@code idle-timeout} (5 minutes each by default); raise
+			 * those for a longer idle WebSocket. Maps to the transport option
 			 * {@code webSocketIdleTimeout}.
 			 * @return the timeout, or {@code null} for the SDK's default
 			 */
@@ -594,104 +595,6 @@ public class AcpAgentConfiguration {
 			 */
 			public void setInitializeTimeout(@Nullable Duration initializeTimeout) {
 				this.initializeTimeout = initializeTimeout;
-			}
-
-			/**
-			 * Returns the SDK listener's own properties, {@code acp.agent.transport.http.listener.*}:
-			 * the address and port it binds and its HTTP/2 stream limit. The other
-			 * {@code acp.agent.transport.http.*} properties apply to whichever server serves the
-			 * endpoint.
-			 * @return the listener properties
-			 */
-			public Listener getListener() {
-				return listener;
-			}
-
-			/**
-			 * Replaces the listener's own properties.
-			 * @param listener the listener properties
-			 */
-			public void setListener(Listener listener) {
-				this.listener = listener;
-			}
-
-			/**
-			 * The {@code acp.agent.transport.http.listener.*} properties: the SDK's own Jetty
-			 * listener's address, port and HTTP/2 stream limit, the keys Spring Boot and
-			 * {@code acp-integration} also keep under {@code listener}.
-			 */
-			@ConfigurationProperties("listener")
-			public static class Listener {
-
-				private @Nullable String host;
-
-				private int port = 8080;
-
-				private @Nullable Integer maxConcurrentStreamsPerConnection;
-
-				/**
-				 * Returns the address the listener binds
-				 * ({@code acp.agent.transport.http.listener.host}). Default: unset, which binds the
-				 * loopback interface only ({@code 127.0.0.1}, and {@code ::1} where the machine has
-				 * IPv6), so only programs on the same machine can connect. {@code 0.0.0.0} exposes the
-				 * agent on every interface. The listener is the SDK's own server, not Micronaut's:
-				 * Micronaut's security filters do not apply to it and it has no authentication of its
-				 * own, so expose it only behind a proxy or firewall that controls who connects. Maps to
-				 * {@link AcpAgentSettings.Listener#host()}.
-				 * @return the host, or {@code null} for loopback only
-				 */
-				public @Nullable String getHost() {
-					return host;
-				}
-
-				/**
-				 * Sets the address the listener binds; see {@link #getHost()}.
-				 * @param host a host name or address, or {@code null} for loopback only
-				 */
-				public void setHost(@Nullable String host) {
-					this.host = host;
-				}
-
-				/**
-				 * Returns the listener's port ({@code acp.agent.transport.http.listener.port}).
-				 * Default 8080; {@code 0} picks a free port, which {@link AcpAgentRuntime#port()} then
-				 * returns. Maps to {@link AcpAgentSettings.Listener#port()}.
-				 * @return the port
-				 */
-				public int getPort() {
-					return port;
-				}
-
-				/**
-				 * Sets the listener's port; default 8080, 0 for an ephemeral port.
-				 * @param port the listener's port; 0 for an ephemeral port
-				 */
-				public void setPort(int port) {
-					this.port = port;
-				}
-
-				/**
-				 * Returns how many HTTP/2 streams one client connection may hold open at once, each
-				 * open SSE stream holding one
-				 * ({@code acp.agent.transport.http.listener.max-concurrent-streams-per-connection}).
-				 * Default: unset, which keeps the SDK's default of 1024. Maps to the transport option
-				 * {@code maxConcurrentStreamsPerConnection}.
-				 * @return the limit, or {@code null} for the SDK's default
-				 */
-				public @Nullable Integer getMaxConcurrentStreamsPerConnection() {
-					return maxConcurrentStreamsPerConnection;
-				}
-
-				/**
-				 * Sets the HTTP/2 streams one client connection may hold open; unset keeps the SDK
-				 * default, 1024.
-				 * @param maxConcurrentStreamsPerConnection the stream count; positive
-				 */
-				public void setMaxConcurrentStreamsPerConnection(
-						@Nullable Integer maxConcurrentStreamsPerConnection) {
-					this.maxConcurrentStreamsPerConnection = maxConcurrentStreamsPerConnection;
-				}
-
 			}
 
 		}

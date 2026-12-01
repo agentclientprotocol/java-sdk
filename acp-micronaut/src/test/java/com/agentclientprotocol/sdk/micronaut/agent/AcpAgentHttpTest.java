@@ -21,6 +21,7 @@ import com.agentclientprotocol.sdk.micronaut.client.TestCustomizers;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.runtime.server.EmbeddedServer;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
@@ -31,27 +32,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The {@code @AcpAgent} bean served by the Streamable HTTP listener, and a client built by
+ * The {@code @AcpAgent} bean served on Micronaut's own HTTP server, and a client built by
  * acp-micronaut from {@code acp.client.*} talking to it over Streamable HTTP and over
  * WebSocket on the same endpoint.
  */
 @MicronautTest
 @Property(name = TestAgents.ECHO, value = "true")
 @Property(name = "acp.agent.transport.type", value = "http")
-@Property(name = "acp.agent.transport.http.listener.port", value = "0")
 @Property(name = "acp.agent.transport.http.path", value = "/agent")
 class AcpAgentHttpTest {
 
 	@Inject
-	AcpAgentRuntime runtime;
+	EmbeddedServer server;
 
 	@Inject
 	TestAgents.EchoAgent agent;
 
 	@Test
 	void aMicronautClientOverStreamableHttp() {
-		int port = runtime.port().orElseThrow();
-		assertThat(port).isPositive();
+		int port = server.getPort();
 		conversation(Map.of("acp.client.transport.http.uri", "http://localhost:" + port + "/agent",
 				"acp.client.capabilities.read-text-file", "true", "acp.client.capabilities.terminal", "true",
 				TestCustomizers.SERVES_FILES_AND_TERMINALS, "true"));
@@ -64,7 +63,7 @@ class AcpAgentHttpTest {
 
 	@Test
 	void aMicronautClientOverWebSocket() {
-		int port = runtime.port().orElseThrow();
+		int port = server.getPort();
 		conversation(Map.of("acp.client.transport.websocket.uri", "ws://localhost:" + port + "/agent"));
 	}
 
@@ -90,17 +89,17 @@ class AcpAgentHttpTest {
 	}
 
 	@Test
-	void websocketTypeServesTheSameListenerAndGracefulShutdownClosesIt() {
+	void websocketTypeServesTheSameEndpointAndGracefulShutdownClosesIt() {
 		ListAppender<ILoggingEvent> logs = new ListAppender<>();
 		Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
 		logs.start();
 		root.addAppender(logs);
 		try {
-			ApplicationContext agent = ApplicationContext.run(Map.of(TestAgents.ECHO, "true",
-					"acp.agent.transport.type", "websocket", "acp.agent.transport.http.listener.port", "0",
+			EmbeddedServer agent = ApplicationContext.run(EmbeddedServer.class, Map.of(TestAgents.ECHO, "true",
+					"acp.agent.transport.type", "websocket", "micronaut.server.port", "-1",
 					"acp.agent.transport.http.shutdown-timeout", "2s",
 					"micronaut.lifecycle.graceful-shutdown.enabled", "true"));
-			int port = agent.getBean(AcpAgentRuntime.class).port().orElseThrow();
+			int port = agent.getPort();
 			conversation(Map.of("acp.client.transport.type", "websocket", "acp.client.transport.websocket.uri",
 					"ws://localhost:" + port + "/acp"));
 			// a connection left open at shutdown

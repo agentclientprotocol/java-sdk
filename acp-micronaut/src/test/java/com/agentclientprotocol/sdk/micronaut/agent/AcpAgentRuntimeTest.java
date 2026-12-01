@@ -100,7 +100,7 @@ class AcpAgentRuntimeTest {
 		// The derived initialize answer (no @Initialize declared) is intercepted like any handler.
 		assertThat(interceptor.methods).contains("initialize", "session/new", "session/prompt", "session/set_mode");
 		assertThat(runtime.isRunning()).isTrue();
-		assertThat(runtime.port()).isEmpty();
+		assertThat(runtime.endpoint()).isNull();
 
 		// The handler ran on Micronaut's virtual-thread executor where the JVM has one (JDK 21+),
 		// else on the SDK's own pool.

@@ -13,7 +13,7 @@ import java.util.jar.JarFile;
 import java.util.stream.Stream;
 
 import com.agentclientprotocol.sdk.agent.support.AcpAgentSupport;
-import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransport;
+import com.agentclientprotocol.sdk.http.server.AcpHttpEndpoint;
 import com.agentclientprotocol.sdk.annotation.AcpAgent;
 import com.agentclientprotocol.sdk.json.JacksonAcpJsonMapper;
 import com.agentclientprotocol.sdk.micronaut.agent.AcpAgentRuntime;
@@ -56,10 +56,10 @@ class MicronautArchitectureTest {
 		.withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
 		.importLocations(java.util.Set.of(location(AcpAgentRuntime.class)));
 
-	/** The SDK modules this one builds on: annotations, core, JSON, annotation support, Jetty. */
+	/** The SDK modules this one builds on: annotations, core, JSON, annotation support, HTTP endpoint. */
 	private static final JavaClasses SDK = new ClassFileImporter()
 		.importLocations(Stream.of(AcpAgent.class, AcpSchema.class, JacksonAcpJsonMapper.class, AcpAgentSupport.class,
-				StreamableHttpAcpAgentTransport.class)
+				AcpHttpEndpoint.class)
 			.map(MicronautArchitectureTest::location)
 			.collect(java.util.stream.Collectors.toSet()));
 

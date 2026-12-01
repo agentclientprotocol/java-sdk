@@ -14,6 +14,7 @@ import com.agentclientprotocol.sdk.integration.AcpClientCustomizer;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.util.VirtualThreads;
 import io.micronaut.context.ApplicationContext;
+import io.micronaut.runtime.server.EmbeddedServer;
 import io.micronaut.context.annotation.Requires;
 import jakarta.inject.Singleton;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,9 +38,9 @@ class AcpClientTransportThreadsTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "http", "websocket" })
 	void theTransportRunsOnMicronautsVirtualThreadsOnJdk21ElseOnTheSdksOwn(String type) {
-		try (ApplicationContext agent = ApplicationContext.run(Map.of(TestAgents.ECHO, "true",
-				"acp.agent.transport.type", type, "acp.agent.transport.http.listener.port", "0"))) {
-			int port = agent.getBean(AcpAgentRuntime.class).port().orElseThrow();
+		try (EmbeddedServer agent = ApplicationContext.run(EmbeddedServer.class, Map.of(TestAgents.ECHO, "true",
+				"acp.agent.transport.type", type, "micronaut.server.port", "-1"))) {
+			int port = agent.getPort();
 			String uri = (type.equals("http") ? "http" : "ws") + "://localhost:" + port + "/acp";
 			try (ApplicationContext client = ApplicationContext.run(Map.of("acp.client.transport.type", type,
 					"acp.client.transport." + type + ".uri", uri, RECORD_THREADS, "true"))) {
