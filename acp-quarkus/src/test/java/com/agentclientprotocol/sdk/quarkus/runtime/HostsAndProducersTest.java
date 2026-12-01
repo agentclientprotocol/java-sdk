@@ -16,6 +16,9 @@ import com.agentclientprotocol.sdk.annotation.Prompt;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
+import com.agentclientprotocol.sdk.identity.AcpIdentityScope;
+import com.agentclientprotocol.sdk.identity.AcpSessionAccess;
+import com.agentclientprotocol.sdk.identity.AcpSessionOwners;
 import com.agentclientprotocol.sdk.integration.AcpAgentSettings;
 import com.agentclientprotocol.sdk.integration.AcpTransportType;
 import com.agentclientprotocol.sdk.quarkus.AcpRuntimeConfig;
@@ -27,7 +30,9 @@ import reactor.core.publisher.Mono;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -133,6 +138,19 @@ class HostsAndProducersTest {
 		when(instance.isResolvable()).thenReturn(true);
 		when(instance.get()).thenReturn(bean);
 		return instance;
+	}
+
+	@Test
+	void theSecurityScopeAndASessionCheckAreAppliedWhenThereAreSuchBeans() {
+		AcpAgentSupport.Builder builder = mock(AcpAgentSupport.Builder.class);
+		assertThat(AcpAgentAssembly.withIdentity(builder, unresolvable(), unresolvable())).isSameAs(builder);
+		verify(builder, never()).identityScope(any());
+		verify(builder, never()).sessionOwners(any());
+
+		AcpIdentityScope scope = identity -> AcpIdentityScope.Scope.NONE;
+		AcpAgentAssembly.withIdentity(builder, resolvable(scope), resolvable(AcpSessionAccess.anyone()));
+		verify(builder).identityScope(scope);
+		verify(builder).sessionOwners(any(AcpSessionOwners.class));
 	}
 
 	@SuppressWarnings("unchecked")

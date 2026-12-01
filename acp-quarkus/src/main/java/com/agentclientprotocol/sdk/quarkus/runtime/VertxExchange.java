@@ -7,6 +7,7 @@ package com.agentclientprotocol.sdk.quarkus.runtime;
 import java.security.Principal;
 
 import com.agentclientprotocol.sdk.http.server.AcpHttpExchange;
+import io.quarkus.security.identity.SecurityIdentity;
 import io.quarkus.vertx.http.runtime.security.QuarkusHttpUser;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.RequestBody;
@@ -18,7 +19,9 @@ import reactor.core.publisher.Mono;
  * A Vert.x request as the endpoint sees it. The body is aggregated without blocking the event
  * loop (or taken from a body handler that already ran); Quarkus's
  * {@code quarkus.http.limits.max-body-size} bounds what the server reads, and the endpoint checks
- * its own limit. The principal is the one Quarkus security authenticated.
+ * its own limit. The principal is the one Quarkus security authenticated, carrying its
+ * {@link SecurityIdentity} ({@link AuthenticatedUser}), which {@link AcpVertxHost} maps to the
+ * identity of the request's message.
  *
  * @author Mark Pollack
  */
@@ -58,9 +61,23 @@ final class VertxExchange implements AcpHttpExchange {
 	@Override
 	public @Nullable Principal principal() {
 		if (context.user() instanceof QuarkusHttpUser user && !user.getSecurityIdentity().isAnonymous()) {
-			return user.getSecurityIdentity().getPrincipal();
+			return new AuthenticatedUser(user.getSecurityIdentity());
 		}
 		return null;
+	}
+
+	/**
+	 * The principal of an authenticated request: the security identity's principal's name, with the
+	 * security identity itself, roles and all.
+	 * @param identity the security identity Quarkus authenticated for the request
+	 */
+	record AuthenticatedUser(SecurityIdentity identity) implements Principal {
+
+		@Override
+		public String getName() {
+			return identity.getPrincipal().getName();
+		}
+
 	}
 
 }

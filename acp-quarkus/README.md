@@ -66,7 +66,9 @@ public class GreeterAgent {
 - Handlers block, so they run off the event loop: by default on Quarkus' `ManagedExecutor` worker
   pool, which carries the contexts MicroProfile Context Propagation propagates from the submitting
   thread (the CDI request context, the security identity, a transaction, the OpenTelemetry
-  context). `quarkus.acp.handler-executor=virtual` opts in to Quarkus' virtual-thread executor on
+  context); with Quarkus security, each handler runs in a request context of its own instead
+  (see [The signed-in user reaches the agent](#the-signed-in-user-reaches-the-agent)).
+  `quarkus.acp.handler-executor=virtual` opts in to Quarkus' virtual-thread executor on
   JDK 21 and later, a virtual thread per call (as `managed` before JDK 21). It propagates none of
   those contexts: a `@RequestScoped` bean needs `@ActivateRequestContext` on the handler method.
   Virtual threads on JDK 21 to 23 pin their carrier when they block inside `synchronized`; JDK 24
@@ -147,6 +149,64 @@ win): `quarkus.http.limits.max-body-size=16M`,
 `quarkus.http.websocket-server.max-message-size` and `max-frame-size` to 16 MB, and
 `quarkus.http.limits.max-concurrent-streams=1024` (each SSE stream is one HTTP/2 stream). Raise them
 too if you raise `max-post-body-size` past 16 MB.
+
+### The signed-in user reaches the agent
+
+With Quarkus security in the application (`quarkus-security`, or any authentication extension such
+as `quarkus-oidc`, `quarkus-smallrye-jwt` or `quarkus-elytron-security-properties-file`), the user a
+request was authenticated as reaches the agent's handler, though one client serves every user. In
+process, the client captures the `SecurityIdentity` of the request that sends (from
+`CurrentIdentityAssociation`); over HTTP, each request's `SecurityIdentity` is the identity of the
+message it delivers, and a connection is bound to the user who opened it. Each handler runs in a
+CDI request context of its own holding that `SecurityIdentity`, terminated after, so an injected
+`SecurityIdentity` reads it and `@RolesAllowed` on the agent bean decides on it. A handler method
+takes it as a parameter; a `Principal` parameter is its principal:
+
+```java
+@AcpAgent
+public class ClaimsAgent {
+
+    @Prompt
+    @RolesAllowed("adjuster")
+    public PromptResponse prompt(PromptRequest request, SecurityIdentity user, SyncPromptContext context) {
+        Attributed<RequestPermissionResponse> answer = context.client().requestPermissionAttributed(payout);
+        // answer.identity() is the supervisor who approved; user is the adjuster whose turn it is
+        return PromptResponse.endTurn();
+    }
+}
+```
+
+A permission request a person answers later, on their own request, goes through an `AcpReply`: the
+permission handler parks it, and the answering request completes it, as its own user:
+
+```java
+@Singleton
+class Approvals implements AcpPermissionHandler {
+    final BlockingQueue<AcpReply<RequestPermissionResponse>> waiting = new LinkedBlockingQueue<>();
+
+    public RequestPermissionResponse onPermissionRequest(RequestPermissionRequest request) {
+        AcpReply<RequestPermissionResponse> reply = AcpReply.create();
+        waiting.add(reply);
+        return reply.await();
+    }
+}
+
+@Path("/approvals")
+class ApprovalsResource {
+    @Inject Approvals approvals;
+
+    @POST
+    public void approve() {   // alice's request
+        approvals.waiting.remove().complete(new RequestPermissionResponse(new PermissionSelected("allow")));
+    }
+}
+```
+
+A session belongs to the user who created it; a request on another user's session is refused
+(`-32002`), and `session/list` leaves it out. Declare an `AcpSessionAccess` bean to let the members
+of a shared conversation in. The identity's subject is the principal's name, its authorities the
+roles, and its issuer a JWT's `iss`; declare an `AcpSecurityIdentityMapper` bean to map users
+another way. Without Quarkus security the extension adds none of this, and nothing changes.
 
 ## A client
 

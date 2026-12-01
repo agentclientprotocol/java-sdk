@@ -44,7 +44,7 @@ class VertxHostTckTest extends AcpHttpTransportTck {
 				Optional.of(options.initializeTimeout()), Optional.of(List.copyOf(options.allowedOrigins()))));
 		AcpBuildTimeConfig buildTime = mock(AcpBuildTimeConfig.class, Answers.RETURNS_DEEP_STUBS);
 		when(buildTime.agent().transport().http().path()).thenReturn("acp");
-		AcpVertxHost host = new AcpVertxHost(assembly, runtime, buildTime);
+		AcpVertxHost host = new AcpVertxHost(assembly, runtime, buildTime, HostsAndProducersTest.unresolvable());
 		AcpHttpAgentHost agentHost = new AcpHttpAgentHost(host, HostsAndProducersTest.unresolvable());
 		Router router = Router.router(vertx);
 		host.register(router);

@@ -74,6 +74,19 @@
             <groupId>io.smallrye.reactive</groupId>
             <artifactId>mutiny-reactor</artifactId>
         </dependency>
+        <!-- The identity adapter: Quarkus security's user reaches the agent's handlers. Optional:
+             its beans are added only when the application has the security capability. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-security</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- A JWT's issuer becomes the identity's issuer, when the application uses JWTs. -->
+        <dependency>
+            <groupId>org.eclipse.microprofile.jwt</groupId>
+            <artifactId>microprofile-jwt-auth-api</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>

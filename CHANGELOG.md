@@ -84,6 +84,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AcpAuthenticationMapper` to set the issuer, and an `AcpSessionAccess` bean for session membership; the agent
   autoconfiguration applies `AcpIdentityScope` and `AcpSessionAccess` beans. `acp-integration` has the
   framework-neutral `AcpIdentityMapper` and `AcpListeners.endpoint(settings, factory, mapper)`.
+- **Quarkus: Quarkus security's user reaches the agent.** When the application has Quarkus security (the
+  `io.quarkus.security` capability: `quarkus-security` or any authentication extension), the extension captures the
+  `SecurityIdentity` of the sending request for the in-process client (from `CurrentIdentityAssociation`, the concrete
+  identity, never the request-scoped proxy; on the event loop without blocking, through `getDeferredIdentity()`), maps
+  each HTTP request's `SecurityIdentity` on the Vert.x route to the identity of its message, and runs each handler in a
+  CDI request context of its own whose `CurrentIdentityAssociation` holds the message's `SecurityIdentity`,
+  terminated after, so `@RolesAllowed` on the `@AcpAgent` bean and an injected `SecurityIdentity` work. A handler
+  method takes a `SecurityIdentity` parameter, and its `Principal` parameter is the security identity's principal.
+  The default `AcpSecurityIdentityMapper` (in `com.agentclientprotocol.sdk.quarkus`) takes the principal's name, the
+  roles as authorities, and a JWT's `iss` as the issuer; an application bean of that type replaces it, and an
+  `AcpSessionAccess` bean replaces the default session check. Without Quarkus security nothing is added.
 - **`session/list` lists only the sessions the caller may use.** The agent filters a `session/list` answer through the
   `AcpSessionAccess` check (asked with method `session/list`), so the default lists a user's own sessions and those
   without a recorded owner; the next cursor is kept, so a page may hold fewer sessions than the handler returned.
@@ -135,6 +146,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-32002` to a request on a session another user created, and drops such a `session/cancel`. An application whose
   users share sessions sets `sessionAccess(AcpSessionAccess.anyone())` (or `sessionOwners(new AcpSessionOwners(AcpSessionAccess.anyone()))` on `AcpAgentSupport.Builder`), or a membership check. `AcpErrorCodes` documents
   that the SDK now sends `-32002` itself for this.
+- **Quarkus: with Quarkus security, a handler runs in a request context of its own.** Before, a handler on the
+  `ManagedExecutor` ran in the CDI request context propagated from the thread that submitted it, which in process need
+  not be the request of the message's user. Now each handler gets a new request context holding its message's
+  `SecurityIdentity`, and the propagated one is left as it was; `@RequestScoped` beans in a handler are the handler's
+  own, also on the virtual-thread executor. Without Quarkus security nothing changes.
 - **Breaking: `ExtensionParamsResolver.isConnectionType(Class)` is removed.** The params of an extension method are the
   parameter no other resolver supplies: `ExtensionParamsResolver` asks the custom resolvers and
   `ExtensionParamsResolver.surroundings()` instead of a fixed list of types, so a framework's resolver for its own

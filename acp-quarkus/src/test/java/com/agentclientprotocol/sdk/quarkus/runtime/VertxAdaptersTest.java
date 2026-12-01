@@ -6,9 +6,11 @@ package com.agentclientprotocol.sdk.quarkus.runtime;
 
 import java.security.Principal;
 import java.util.Map;
+import java.util.Set;
 
 import com.agentclientprotocol.sdk.http.server.AcpHttpReply;
 import com.agentclientprotocol.sdk.http.server.SseFrame;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.quarkus.vertx.http.runtime.security.QuarkusHttpUser;
 import io.vertx.core.Future;
@@ -67,7 +69,30 @@ class VertxAdaptersTest {
 		Principal alice = () -> "alice";
 		when(identity.isAnonymous()).thenReturn(false);
 		when(identity.getPrincipal()).thenReturn(alice);
-		assertThat(exchange.principal()).isSameAs(alice);
+		Principal principal = exchange.principal();
+		assertThat(principal).isInstanceOf(VertxExchange.AuthenticatedUser.class);
+		assertThat(principal.getName()).isEqualTo("alice");
+		assertThat(((VertxExchange.AuthenticatedUser) principal).identity()).isSameAs(identity);
+	}
+
+	@Test
+	void aRequestsSecurityIdentityIsMappedToItsMessagesIdentity() {
+		SecurityIdentity identity = mock(SecurityIdentity.class);
+		Principal alice = () -> "alice";
+		when(identity.getPrincipal()).thenReturn(alice);
+		VertxExchange.AuthenticatedUser user = new VertxExchange.AuthenticatedUser(identity);
+
+		// Without Quarkus security: the principal's name, as before.
+		AcpIdentity plain = AcpVertxHost.identities(null).apply(user);
+		assertThat(plain.subject()).isEqualTo("alice");
+		assertThat(plain.nativeIdentity()).isSameAs(alice);
+
+		// With it: the mapper's identity.
+		AcpIdentity mapped = new AcpIdentity("alice", "realm", Set.of("adjuster"), identity);
+		assertThat(AcpVertxHost.identities(ignored -> mapped).apply(user)).isSameAs(mapped);
+
+		// Any other principal: its name.
+		assertThat(AcpVertxHost.identities(ignored -> mapped).apply(() -> "bob").subject()).isEqualTo("bob");
 	}
 
 	@Test

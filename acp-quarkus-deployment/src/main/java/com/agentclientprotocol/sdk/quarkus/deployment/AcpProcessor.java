@@ -28,6 +28,8 @@ import io.quarkus.arc.deployment.BeanDefiningAnnotationBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
 import io.quarkus.arc.processor.BuiltinScope;
+import io.quarkus.deployment.Capabilities;
+import io.quarkus.deployment.Capability;
 import io.quarkus.deployment.annotations.BuildProducer;
 import io.quarkus.deployment.annotations.BuildStep;
 import io.quarkus.deployment.annotations.ExecutionTime;
@@ -55,6 +57,9 @@ class AcpProcessor {
 
 	static final DotName ACP_AGENT = DotName.createSimple(AcpAgent.class);
 
+	/** The security adapter's beans: {@code AcpSecurityProducers}. */
+	static final String SECURITY_PRODUCERS = "com.agentclientprotocol.sdk.quarkus.runtime.security.AcpSecurityProducers";
+
 	@BuildStep
 	FeatureBuildItem feature() {
 		return new FeatureBuildItem(FEATURE);
@@ -69,6 +74,18 @@ class AcpProcessor {
 		beans.produce(new AdditionalBeanBuildItem(AcpClientProducers.class));
 		// The agent looks it up when it builds a handler chain, which Arc does not see.
 		beans.produce(AdditionalBeanBuildItem.unremovableOf(AcpExecutors.class));
+	}
+
+	/**
+	 * With Quarkus security, its user reaches the agent's handlers: the security adapter's beans,
+	 * named rather than loaded, since their classes need {@code quarkus-security}, an optional
+	 * dependency.
+	 */
+	@BuildStep
+	void securityBeans(Capabilities capabilities, BuildProducer<AdditionalBeanBuildItem> beans) {
+		if (capabilities.isPresent(Capability.SECURITY)) {
+			beans.produce(new AdditionalBeanBuildItem(SECURITY_PRODUCERS));
+		}
 	}
 
 	/** {@code @AcpAgent} alone makes a class a bean, a singleton unless it declares a scope. */

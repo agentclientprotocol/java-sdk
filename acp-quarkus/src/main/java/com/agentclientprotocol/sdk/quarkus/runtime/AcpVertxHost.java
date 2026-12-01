@@ -4,22 +4,29 @@
 
 package com.agentclientprotocol.sdk.quarkus.runtime;
 
+import java.security.Principal;
+import java.util.function.Function;
+
 import com.agentclientprotocol.sdk.agent.transport.StreamableHttpAcpAgentTransportOptions;
 import com.agentclientprotocol.sdk.http.server.AcpHttpEndpoint;
 import com.agentclientprotocol.sdk.http.server.AcpHttpReply;
 import com.agentclientprotocol.sdk.http.server.AcpWsHandler;
 import com.agentclientprotocol.sdk.http.server.AcpWsHandshake;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.integration.AcpAgentSettings;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.quarkus.AcpBuildTimeConfig;
 import com.agentclientprotocol.sdk.quarkus.AcpRuntimeConfig;
+import com.agentclientprotocol.sdk.quarkus.AcpSecurityIdentityMapper;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.ServerWebSocket;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Singleton;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -30,8 +37,11 @@ import reactor.core.publisher.Mono;
  * port, TLS, HTTP security policies and observability apply to it. A host of the SDK's
  * framework-neutral {@link AcpHttpEndpoint}: every request on the path goes to the endpoint, a
  * WebSocket upgrade to its handshake, and the route only adapts Vert.x I/O. No servlet container
- * is involved. The extension adds it for an HTTP agent. Part of the extension's wiring; an
- * application does not use it directly.
+ * is involved. Each request's message is handled as the user Quarkus security authenticated for
+ * the request: with Quarkus security, its {@code SecurityIdentity}, mapped by the
+ * {@link AcpSecurityIdentityMapper} bean; a connection is bound to the user who opened it. The
+ * extension adds it for an HTTP agent. Part of the extension's wiring; an application does not use
+ * it directly.
  *
  * @author Mark Pollack
  */
@@ -44,9 +54,10 @@ public class AcpVertxHost {
 
 	private final String path;
 
-	AcpVertxHost(AcpAgentAssembly assembly, AcpRuntimeConfig config, AcpBuildTimeConfig buildConfig) {
+	AcpVertxHost(AcpAgentAssembly assembly, AcpRuntimeConfig config, AcpBuildTimeConfig buildConfig,
+			Instance<AcpSecurityIdentityMapper> mapper) {
 		this.endpoint = AcpHttpEndpoint.create(AcpJsonMapper.createDefault(), assembly.factory(),
-				options(config.agent().transport().http()));
+				options(config.agent().transport().http()), identities(mapper.isResolvable() ? mapper.get() : null));
 		String configured = buildConfig.agent().transport().http().path();
 		this.path = configured.startsWith("/") ? configured : "/" + configured;
 	}
@@ -59,6 +70,22 @@ public class AcpVertxHost {
 	 */
 	static StreamableHttpAcpAgentTransportOptions options(AcpRuntimeConfig.AgentHttp http) {
 		return AcpSettings.limits(AcpAgentSettings.builder(), http).build().toOptions(false);
+	}
+
+	/**
+	 * The identity of a request's principal: its security identity, mapped, with Quarkus security;
+	 * otherwise the principal's name.
+	 * @param mapper the security identity mapper, or null without Quarkus security
+	 * @return the mapping the endpoint applies to each request's principal
+	 */
+	static Function<Principal, @Nullable AcpIdentity> identities(@Nullable AcpSecurityIdentityMapper mapper) {
+		return principal -> {
+			if (principal instanceof VertxExchange.AuthenticatedUser user) {
+				return (mapper != null) ? mapper.toIdentity(user.identity())
+						: AcpIdentity.of(user.identity().getPrincipal());
+			}
+			return AcpIdentity.of(principal);
+		};
 	}
 
 	/**
