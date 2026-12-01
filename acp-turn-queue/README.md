@@ -35,7 +35,18 @@ PromptResponse answer = alices.response().join();   // sent once the agent has a
 
 - **Order.** A session's turns run one at a time, in the order they were submitted; the next is sent
   when the agent has answered the one before. Different sessions do not wait for each other. The
-  queue starts no thread of its own.
+  queue starts no thread of its own. When a turn ends, its `response()` completes first, then the
+  listener's `turnFinished`, and only then does the next turn start, so turn N's end is always seen
+  before turn N+1's start.
+- **Each turn is sent as the user who submitted it.** `submit` finds the user on the submitting
+  thread, as the client would for a call sent there and then (`client.currentIdentity()`: the
+  identity the thread runs for, else what the client's `AcpIdentityCapture` reads, such as Spring's
+  `SecurityContextHolder`). The prompt is sent as that user however long it waited, though a waiting
+  turn is sent from the thread that delivered the previous answer, whose security context is someone
+  else's or no one's. A turn submitted for no one is sent for no one. So with the default
+  `AcpSessionAccess.ownerOnly()`, an owner's queued turn is accepted and nobody else's passes as the
+  owner. Without a capture, submit as a user with
+  `AcpIdentityContext.runAs(identity, () -> turns.submit(request))`.
 - **Each turn keeps its caller.** A turn is sent as the very `PromptRequest` that was submitted (or
   that its supplier built), `_meta` included, so the agent reads each turn's own `AcpCaller` however
   long it waited.
@@ -64,7 +75,9 @@ PromptResponse answer = alices.response().join();   // sent once the agent has a
   `CancellationException` before the call returns.
 - **For a UI.** `waitingTurns(sessionId)`, `turns(sessionId)` (the running turn, then the waiting
   ones, each with its `caller()` and `state()`), and a `TurnListener` told when a turn starts and
-  when it finishes:
+  when it finishes, with the agent's answer or the error. The calls come in order, so a chat can
+  show each turn's message when it starts and its end when it finishes, without ordering them
+  itself:
 
 ```java
 AcpTurnQueue turns = AcpTurnQueue.builder(client)
@@ -73,6 +86,16 @@ AcpTurnQueue turns = AcpTurnQueue.builder(client)
         @Override
         public void turnStarted(QueuedTurn turn) {
             ui.showRunning(turn.sessionId(), turn.caller(), turns.waitingTurns(turn.sessionId()));
+        }
+
+        @Override
+        public void turnFinished(QueuedTurn turn, PromptResponse response, Throwable error) {
+            if (response != null) {
+                ui.showDone(turn.sessionId(), response.stopReason());
+            }
+            else if (turn.request().isPresent()) {      // it was sent, and failed
+                ui.showFailed(turn.sessionId(), error.getMessage());
+            }
         }
     })
     .build();

@@ -10,7 +10,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -18,6 +17,8 @@ import java.util.function.Supplier;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
@@ -46,11 +47,26 @@ import reactor.core.publisher.Mono;
  * the next one is sent when the agent has answered the one before, which is when ACP lets the
  * client send it. Turns of different sessions do not wait for each other. The queue starts no
  * thread: it sends each prompt through {@link AcpAsyncClient#prompt(PromptRequest,
- * CancellationSignal)} and starts the next turn from the thread that delivers the answer.
+ * CancellationSignal)} and starts the next turn from the thread that delivers the answer. When a
+ * turn ends, its {@link QueuedTurn#response()} completes first, then
+ * {@link TurnListener#turnFinished} is called, and only then does the session's next turn start;
+ * so whatever a response's callbacks or the listener do for turn N happens before turn N+1
+ * starts, even for a turn they submit themselves.
+ *
+ * <p><b>Who a turn is sent as.</b> A turn is sent as the user who submitted it, however long it
+ * waited and whichever thread finally sends it. {@code submit} finds that user on the submitting
+ * thread, as the client would for a call sent there and then ({@link
+ * AcpAsyncClient#currentIdentity()}: the identity the thread runs for, else what the client's
+ * {@link com.agentclientprotocol.sdk.identity.AcpIdentityCapture} reads from the thread, such as
+ * Spring's {@code SecurityContextHolder}), and the prompt is sent as that user
+ * ({@link AcpIdentityContext#runAs}). A turn submitted for no one is sent for no one: the client
+ * then reads no capture on the thread that sends it, so a turn never borrows the user of the
+ * thread that delivered the previous answer. An application without a capture submits as a user
+ * with {@code AcpIdentityContext.runAs(identity, () -> queue.submit(request))}.
  *
  * <p><b>Requests.</b> Each turn is sent as the very {@code PromptRequest} that was submitted. Its
  * {@code _meta}, and with it the turn's {@link AcpCaller}, reaches the agent unchanged, so every
- * turn keeps its own sender however long it waited. A prompt that should reflect what happened
+ * turn keeps its own declared caller however long it waited. A prompt that should reflect what happened
  * while it waited is submitted as a supplier instead, {@link #submit(String, AcpCaller, Supplier)},
  * and built when its turn starts; the request it builds is sent just as unchanged.
  *
@@ -151,14 +167,32 @@ public final class AcpTurnQueue implements AutoCloseable {
 	}
 
 	private static TurnSender clientSender(AcpAsyncClient client) {
-		return (request, stop, done) -> client.prompt(request, stop)
-			.switchIfEmpty(Mono.error(() -> new IllegalStateException("The prompt completed without an answer")))
-			.subscribe(done::answered, done::failed);
+		return new TurnSender() {
+
+			@Override
+			public void send(PromptRequest request, @Nullable AcpIdentity identity, CancellationSignal stop,
+					TurnCallback done) {
+				// The client finds a prompt's sender when the prompt is subscribed, on the
+				// subscribing thread: subscribed here as the submitter (or as no one), the prompt,
+				// and a session/cancel its stop sends later, go as them and not as whoever this
+				// thread's security context holds.
+				AcpIdentityContext.runAs(identity, () -> client.prompt(request, stop)
+					.switchIfEmpty(Mono.error(() -> new IllegalStateException("The prompt completed without an answer")))
+					.subscribe(done::answered, done::failed));
+			}
+
+			@Override
+			public @Nullable AcpIdentity currentIdentity() {
+				return client.currentIdentity();
+			}
+
+		};
 	}
 
 	/**
 	 * Submits a prompt turn. It starts at once if its session has no turn running, and otherwise
-	 * waits for the session's earlier turns. The request is sent as it is, {@code _meta} included.
+	 * waits for the session's earlier turns. The request is sent as it is, {@code _meta} included,
+	 * and as the user who submits it, found on this thread now (see the class description).
 	 * @param request the prompt, for any session the client knows
 	 * @return the turn, to follow and to cancel
 	 * @throws TurnQueueFullException if the session already has the most waiting turns allowed
@@ -168,7 +202,8 @@ public final class AcpTurnQueue implements AutoCloseable {
 	public QueuedTurn submit(PromptRequest request) {
 		Assert.notNull(request, "The prompt request must not be null");
 		Assert.hasText(request.sessionId(), "The prompt request must name a session");
-		return enqueue(request.sessionId(), lane -> QueuedTurn.of(this, lane, request));
+		AcpIdentity submitter = this.sender.currentIdentity();
+		return enqueue(request.sessionId(), lane -> QueuedTurn.of(this, lane, request, submitter));
 	}
 
 	/**
@@ -200,6 +235,11 @@ public final class AcpTurnQueue implements AutoCloseable {
 	 * ({@link QueuedTurn.State#FAILED}, its response completing with that exception or an
 	 * {@link IllegalStateException}), nothing is sent, and the session's next turn starts.
 	 *
+	 * <p>The turn is sent as the user who submits it, found on this thread now, as
+	 * {@link #submit(PromptRequest)} does; the supplier, which runs on another thread when the turn
+	 * waited, need not find that user again. The supplier does not run as that user: code in it
+	 * that reads a security context reads the starting thread's.
+	 *
 	 * <p>{@code caller} is for display only: it is {@link QueuedTurn#caller()} from submit on, so a
 	 * UI can show whose turn waits. The caller the agent sees is the one the built request carries
 	 * in its {@code _meta} (normally {@code caller.addToMeta(...)}); the queue never adds, changes
@@ -216,7 +256,8 @@ public final class AcpTurnQueue implements AutoCloseable {
 	public QueuedTurn submit(String sessionId, @Nullable AcpCaller caller, Supplier<PromptRequest> requestAtStart) {
 		Assert.hasText(sessionId, "The session id must not be blank");
 		Assert.notNull(requestAtStart, "The request supplier must not be null");
-		return enqueue(sessionId, lane -> QueuedTurn.later(this, lane, sessionId, caller, requestAtStart));
+		AcpIdentity submitter = this.sender.currentIdentity();
+		return enqueue(sessionId, lane -> QueuedTurn.later(this, lane, sessionId, caller, requestAtStart, submitter));
 	}
 
 	private QueuedTurn enqueue(String sessionId, Function<Lane, QueuedTurn> newTurn) {
@@ -259,7 +300,9 @@ public final class AcpTurnQueue implements AutoCloseable {
 
 	/**
 	 * The turns of a session the queue holds: the running one first, then the waiting ones in the
-	 * order they will run. A chat UI can show each one's {@link QueuedTurn#caller()}.
+	 * order they will run. A chat UI can show each one's {@link QueuedTurn#caller()}. While a turn
+	 * is ending (its response's callbacks and {@link TurnListener#turnFinished} running), it is
+	 * still the first, in its end state, and the next turn has not started.
 	 * @param sessionId the session
 	 * @return a new, unmodifiable list, empty when the session has no turn running
 	 */
@@ -339,7 +382,7 @@ public final class AcpTurnQueue implements AutoCloseable {
 		}
 		lane.waiting.clear();
 		QueuedTurn running = lane.runningTurn();
-		if (running.claimStop()) {
+		if (running.state() == QueuedTurn.State.RUNNING && running.claimStop()) {
 			stopped.add(running);
 		}
 	}
@@ -367,8 +410,9 @@ public final class AcpTurnQueue implements AutoCloseable {
 
 	private void finishCancelled(List<QueuedTurn> turns, String reason) {
 		for (QueuedTurn turn : turns) {
-			notify(this.listener::turnFinished, turn);
-			turn.future().completeExceptionally(new CancellationException(reason));
+			CancellationException cancelled = new CancellationException(reason);
+			turn.future().completeExceptionally(cancelled);
+			notifyFinished(turn, null, cancelled);
 		}
 	}
 
@@ -407,15 +451,15 @@ public final class AcpTurnQueue implements AutoCloseable {
 		}
 		catch (RuntimeException ex) {
 			notify(this.listener::turnStarted, turn);
-			finish(turn, false, future -> future.completeExceptionally(ex));
+			finish(turn, null, ex);
 			return;
 		}
 		notify(this.listener::turnStarted, turn);
 		try {
-			this.sender.send(request, turn.stop(), callback(turn));
+			this.sender.send(request, turn.submitter(), turn.stop(), callback(turn));
 		}
 		catch (RuntimeException ex) {
-			finish(turn, false, future -> future.completeExceptionally(ex));
+			finish(turn, null, ex);
 		}
 	}
 
@@ -424,29 +468,39 @@ public final class AcpTurnQueue implements AutoCloseable {
 
 			@Override
 			public void answered(PromptResponse response) {
-				finish(turn, true, future -> future.complete(response));
+				finish(turn, response, null);
 			}
 
 			@Override
 			public void failed(Throwable error) {
-				finish(turn, false, future -> future.completeExceptionally(error));
+				finish(turn, null, error);
 			}
 
 		};
 	}
 
 	/**
-	 * Ends a running turn, answered or failed, starts the next, and then completes the turn's
-	 * response with {@code outcome}.
+	 * Ends a running turn with the agent's answer, or with {@code error}: completes its response,
+	 * tells the listener, and only then starts the session's next turn. The turn stays its lane's
+	 * running turn until then, so a turn submitted meanwhile, from a response callback or the
+	 * listener, waits behind it instead of starting first.
 	 */
-	private void finish(QueuedTurn turn, boolean answered,
-			Consumer<CompletableFuture<PromptResponse>> outcome) {
-		QueuedTurn next;
+	private void finish(QueuedTurn turn, @Nullable PromptResponse response, @Nullable Throwable error) {
 		synchronized (this.lock) {
 			if (turn.state() != QueuedTurn.State.RUNNING) {
 				return;
 			}
-			turn.state(answered ? QueuedTurn.State.COMPLETED : QueuedTurn.State.FAILED);
+			turn.state((error == null) ? QueuedTurn.State.COMPLETED : QueuedTurn.State.FAILED);
+		}
+		if (error == null) {
+			turn.future().complete(response);
+		}
+		else {
+			turn.future().completeExceptionally(error);
+		}
+		notifyFinished(turn, response, error);
+		QueuedTurn next;
+		synchronized (this.lock) {
 			Lane lane = turn.lane();
 			next = lane.waiting.poll();
 			lane.running = next;
@@ -457,11 +511,9 @@ public final class AcpTurnQueue implements AutoCloseable {
 				this.lanes.remove(lane.sessionId, lane);
 			}
 		}
-		notify(this.listener::turnFinished, turn);
 		if (next != null) {
 			start(next);
 		}
-		outcome.accept(turn.future());
 	}
 
 	private static void notify(Consumer<QueuedTurn> event, QueuedTurn turn) {
@@ -473,9 +525,18 @@ public final class AcpTurnQueue implements AutoCloseable {
 		}
 	}
 
+	private void notifyFinished(QueuedTurn turn, @Nullable PromptResponse response, @Nullable Throwable error) {
+		try {
+			this.listener.turnFinished(turn, response, error);
+		}
+		catch (RuntimeException ex) {
+			logger.warn("Turn listener failed for {}: {}", turn, ex.toString(), ex);
+		}
+	}
+
 	/**
 	 * One session's turns: the running one and those waiting behind it, guarded by the queue's
-	 * lock. A lane exists exactly while its session has a running turn.
+	 * lock. A lane exists exactly while its session has a running turn, or one that is ending.
 	 */
 	static final class Lane {
 
@@ -503,7 +564,13 @@ public final class AcpTurnQueue implements AutoCloseable {
 	@FunctionalInterface
 	interface TurnSender {
 
-		void send(PromptRequest request, CancellationSignal stop, TurnCallback done);
+		/** Sends {@code request} as {@code identity}, the turn's submitter, or as no one for null. */
+		void send(PromptRequest request, @Nullable AcpIdentity identity, CancellationSignal stop, TurnCallback done);
+
+		/** Who a turn submitted now on this thread is for; called by {@code submit}. */
+		default @Nullable AcpIdentity currentIdentity() {
+			return null;
+		}
 
 	}
 

@@ -15,6 +15,8 @@ import java.util.jar.JarFile;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
+import com.agentclientprotocol.sdk.identity.AcpIdentityContext;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
 import com.agentclientprotocol.sdk.util.Assert;
@@ -39,8 +41,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * acp-turn-queue: a client-side queue over acp-core's client. It may use the client it queues for
  * (the async and sync clients and the cancellation signal), the schema's prompt types and the
- * caller convention, and acp-core's argument checks; nothing else of the SDK (no agent, session,
- * transport, JSON or capability code), and of Reactor only {@code Mono}, which the client returns.
+ * caller convention, the identity value and the context it sends a turn as its submitter with,
+ * and acp-core's argument checks; nothing else of the SDK (no agent, session, transport, JSON,
+ * capability or other identity code), and of Reactor only {@code Mono}, which the client returns.
  * Its public API is plain Java: no Reactor type appears in it.
  */
 @AnalyzeClasses(locations = TurnQueueArchitectureTest.ThisModule.class,
@@ -55,8 +58,9 @@ class TurnQueueArchitectureTest {
 
 	/** What the queue may use of acp-core. */
 	static final DescribedPredicate<JavaClass> CLIENT_API = belongToAnyOf(AcpAsyncClient.class, AcpSyncClient.class,
-			CancellationSignal.class, AcpSchema.class, AcpCaller.class, Assert.class)
-		.as("the client, the schema, the caller convention and Assert");
+			CancellationSignal.class, AcpSchema.class, AcpCaller.class, AcpIdentity.class, AcpIdentityContext.class,
+			Assert.class)
+		.as("the client, the schema, the caller convention, the identity and its context, and Assert");
 
 	@ArchTest
 	static final ArchRule usesOnlyTheClientApi = noClasses().should()

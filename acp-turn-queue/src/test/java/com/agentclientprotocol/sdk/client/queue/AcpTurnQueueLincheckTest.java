@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.TextContent;
@@ -19,6 +20,7 @@ import org.jetbrains.lincheck.datastructures.ModelCheckingOptions;
 import org.jetbrains.lincheck.datastructures.Operation;
 import org.jetbrains.lincheck.datastructures.Param;
 import org.jetbrains.lincheck.datastructures.Validate;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -65,7 +67,8 @@ class AcpTurnQueueLincheckTest {
 		private final AcpTurnQueue queue = new AcpTurnQueue(this::send, 1, new TurnListener() {
 		});
 
-		private void send(PromptRequest request, CancellationSignal stop, AcpTurnQueue.TurnCallback done) {
+		private void send(PromptRequest request, @Nullable AcpIdentity identity, CancellationSignal stop,
+				AcpTurnQueue.TurnCallback done) {
 			if (out.putIfAbsent(request.sessionId(), done) != null) {
 				overlapped = true;
 			}

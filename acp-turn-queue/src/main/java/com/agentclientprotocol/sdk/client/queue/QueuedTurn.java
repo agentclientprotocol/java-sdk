@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
@@ -56,6 +57,9 @@ public final class QueuedTurn {
 
 	private final @Nullable AcpCaller caller;
 
+	/** Who submitted the turn, found on the submitting thread; the prompt is sent as them. */
+	private final @Nullable AcpIdentity submitter;
+
 	/** Builds the request when the turn starts; for a turn submitted with its request, returns it. */
 	private final Supplier<PromptRequest> requestAtStart;
 
@@ -75,25 +79,27 @@ public final class QueuedTurn {
 	private boolean stopRequested;
 
 	private QueuedTurn(AcpTurnQueue queue, AcpTurnQueue.Lane lane, String sessionId, @Nullable AcpCaller caller,
-			@Nullable PromptRequest request, Supplier<PromptRequest> requestAtStart) {
+			@Nullable PromptRequest request, Supplier<PromptRequest> requestAtStart, @Nullable AcpIdentity submitter) {
 		this.queue = queue;
 		this.lane = lane;
 		this.sessionId = sessionId;
 		this.caller = caller;
+		this.submitter = submitter;
 		this.request = request;
 		this.requestAtStart = requestAtStart;
 	}
 
 	/** A turn submitted with its request. */
-	static QueuedTurn of(AcpTurnQueue queue, AcpTurnQueue.Lane lane, PromptRequest request) {
+	static QueuedTurn of(AcpTurnQueue queue, AcpTurnQueue.Lane lane, PromptRequest request,
+			@Nullable AcpIdentity submitter) {
 		return new QueuedTurn(queue, lane, request.sessionId(), AcpCaller.fromMeta(request.meta()).orElse(null),
-				request, () -> request);
+				request, () -> request, submitter);
 	}
 
 	/** A turn whose request is built when it starts. */
 	static QueuedTurn later(AcpTurnQueue queue, AcpTurnQueue.Lane lane, String sessionId, @Nullable AcpCaller caller,
-			Supplier<PromptRequest> requestAtStart) {
-		return new QueuedTurn(queue, lane, sessionId, caller, null, requestAtStart);
+			Supplier<PromptRequest> requestAtStart, @Nullable AcpIdentity submitter) {
+		return new QueuedTurn(queue, lane, sessionId, caller, null, requestAtStart, submitter);
 	}
 
 	/**
@@ -150,6 +156,9 @@ public final class QueuedTurn {
 	 *
 	 * <p>It completes on the thread that delivered the agent's answer, or on the thread that
 	 * cancelled the turn, so a dependent stage that blocks should use the {@code *Async} methods.
+	 * It completes before {@link TurnListener#turnFinished} is called for the turn, and before the
+	 * session's next turn starts: a dependent stage registered before then runs first, so turn N's
+	 * end is seen before turn N+1's start.
 	 * From a sync client's thread, {@code response().join()} waits for the answer. Cancelling this
 	 * future is the same as {@link #cancel()}, except that the future then completes cancelled at
 	 * once and a running turn's answer is not kept.
@@ -198,6 +207,10 @@ public final class QueuedTurn {
 		}
 		this.request = supplied;
 		return supplied;
+	}
+
+	@Nullable AcpIdentity submitter() {
+		return this.submitter;
 	}
 
 	AcpTurnQueue.Lane lane() {

@@ -15,10 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
 import com.agentclientprotocol.sdk.client.queue.QueuedTurn.State;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.TextContent;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,7 +45,7 @@ class AcpTurnQueueTest {
 		}
 
 		@Override
-		public void turnFinished(QueuedTurn turn) {
+		public void turnFinished(QueuedTurn turn, @Nullable PromptResponse response, @Nullable Throwable error) {
 			events.add("finished " + text(turn) + " " + turn.state());
 		}
 
@@ -108,6 +110,120 @@ class AcpTurnQueueTest {
 		assertThat(queue.turns("s1")).isEmpty();
 		assertThat(events).containsExactly("started one", "finished one COMPLETED", "started two",
 				"finished two COMPLETED", "started three", "finished three COMPLETED");
+	}
+
+	/** Records each turn's response as it completes, beside the listener's events. */
+	private QueuedTurn recorded(QueuedTurn turn) {
+		turn.response().whenComplete((response, error) -> events.add("response " + text(turn)));
+		return turn;
+	}
+
+	@Test
+	void aTurnsResponseCompletesBeforeTurnFinishedAndTheNextTurnStartsAfterBoth() {
+		AcpTurnQueue queue = queue(4);
+		recorded(queue.submit(prompt("s1", "bob", "one")));
+		recorded(queue.submit(prompt("s1", "alice", "two")));
+		recorded(queue.submit(prompt("s1", "bob", "three")));
+
+		sender.get(0).answer(PromptResponse.endTurn());
+		sender.get(1).fail(new IllegalStateException("connection closed"));
+
+		assertThat(events).containsExactly("started one", "response one", "finished one COMPLETED", "started two",
+				"response two", "finished two FAILED", "started three");
+	}
+
+	@Test
+	void aTurnSubmittedWhenTheLastTurnsResponseCompletesStartsAfterThatTurnFinished() {
+		AcpTurnQueue queue = queue(4);
+		QueuedTurn one = recorded(queue.submit(prompt("s1", "bob", "one")));
+		one.response().whenComplete((response, error) -> recorded(queue.submit(prompt("s1", "alice", "two"))));
+
+		sender.get(0).answer(PromptResponse.endTurn());
+
+		assertThat(events).containsExactly("started one", "response one", "finished one COMPLETED", "started two");
+		assertThat(queue.turns("s1")).singleElement().satisfies(turn -> assertThat(text(turn)).isEqualTo("two"));
+	}
+
+	@Test
+	void aCancelledWaitingTurnsResponseCompletesBeforeTurnFinished() {
+		AcpTurnQueue queue = queue(4);
+		recorded(queue.submit(prompt("s1", "bob", "one")));
+		QueuedTurn two = recorded(queue.submit(prompt("s1", "alice", "two")));
+
+		two.cancel();
+
+		assertThat(events).containsExactly("started one", "response two", "finished two CANCELLED");
+	}
+
+	@Test
+	void turnFinishedIsGivenTheResponseOrTheError() {
+		List<String> outcomes = new CopyOnWriteArrayList<>();
+		AcpTurnQueue queue = new AcpTurnQueue(sender, 4, new TurnListener() {
+
+			@Override
+			public void turnFinished(QueuedTurn turn, @Nullable PromptResponse response, @Nullable Throwable error) {
+				assertThat(turn.response()).isDone();
+				outcomes.add(text(turn) + " " + ((response != null) ? response.stopReason().value()
+						: error.getClass().getSimpleName() + ": " + error.getMessage()));
+			}
+
+		});
+		queue.submit(prompt("s1", "bob", "one"));
+		queue.submit(prompt("s1", "alice", "two"));
+		queue.submit(prompt("s1", "carol", "three")).cancel();
+		queue.submit("s1", new AcpCaller("dave"), () -> {
+			throw new IllegalStateException("conversation gone");
+		});
+
+		sender.get(0).answer(PromptResponse.endTurn());
+		sender.get(1).fail(new IllegalStateException("connection closed"));
+
+		assertThat(outcomes).containsExactly("three CancellationException: Cancelled before it started",
+				"one end_turn", "two IllegalStateException: connection closed",
+				"unbuilt dave IllegalStateException: conversation gone");
+	}
+
+	@Test
+	void eachTurnIsSentAsTheUserWhoSubmittedItNotTheOneOnTheSendingThread() {
+		AcpTurnQueue queue = queue(4);
+		AcpIdentity bob = AcpIdentity.of("bob");
+		AcpIdentity alice = AcpIdentity.of("alice");
+		AcpIdentity carol = AcpIdentity.of("carol");
+		sender.signedIn.set(bob);
+		queue.submit(prompt("s1", "bob", "one"));
+		sender.signedIn.set(alice);
+		queue.submit(prompt("s1", "alice", "two"));
+		sender.signedIn.set(carol);
+		queue.submit("s1", new AcpCaller("carol"), () -> prompt("s1", "carol", "three"));
+		sender.signedIn.remove();
+		queue.submit(prompt("s1", "nobody", "four"));
+
+		// the answers are delivered on a thread signed in as someone else
+		sender.signedIn.set(AcpIdentity.of("mallory"));
+		for (int i = 0; i < 4; i++) {
+			sender.get(i).answer(PromptResponse.endTurn());
+		}
+		sender.signedIn.remove();
+
+		assertThat(sender.sent).extracting(sent -> (sent.identity() != null) ? sent.identity().subject() : "no one")
+			.containsExactly("bob", "alice", "carol", "no one");
+	}
+
+	@Test
+	void cancelAllWhileATurnIsEndingRemovesTheWaitingTurnsAndStopsNothing() {
+		AcpTurnQueue queue = queue(4);
+		QueuedTurn one = queue.submit(prompt("s1", "bob", "one"));
+		QueuedTurn two = queue.submit(prompt("s1", "alice", "two"));
+		List<Integer> removed = new CopyOnWriteArrayList<>();
+		one.response().whenComplete((response, error) -> removed.add(queue.cancelAll("s1")));
+
+		sender.get(0).answer(PromptResponse.endTurn());
+
+		assertThat(removed).containsExactly(1);
+		assertThat(two.state()).isEqualTo(State.CANCELLED);
+		assertThat(sender.get(0).stop().isCancelled()).isFalse();
+		assertThat(sender.sent).hasSize(1);
+		assertThat(queue.turns("s1")).isEmpty();
 	}
 
 	@Test
@@ -266,7 +382,7 @@ class AcpTurnQueueTest {
 	@Test
 	void aSenderThatThrowsFailsTheTurn() {
 		IllegalStateException failure = new IllegalStateException("not initialized");
-		AcpTurnQueue queue = new AcpTurnQueue((request, stop, done) -> {
+		AcpTurnQueue queue = new AcpTurnQueue((request, identity, stop, done) -> {
 			throw failure;
 		}, 4, recorder);
 
@@ -282,9 +398,9 @@ class AcpTurnQueueTest {
 		int turns = 20_000;
 		List<QueuedTurn> submitted = new ArrayList<>();
 		FakeSender first = new FakeSender();
-		AcpTurnQueue queue = new AcpTurnQueue((request, stop, done) -> {
+		AcpTurnQueue queue = new AcpTurnQueue((request, identity, stop, done) -> {
 			if (first.sent.isEmpty()) {
-				first.send(request, stop, done);
+				first.send(request, identity, stop, done);
 			}
 			else {
 				done.failed(new IllegalStateException("refused at once"));

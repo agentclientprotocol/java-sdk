@@ -20,10 +20,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.agentclientprotocol.sdk.client.CancellationSignal;
+import com.agentclientprotocol.sdk.identity.AcpIdentity;
 import com.agentclientprotocol.sdk.spec.AcpCaller;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptRequest;
 import com.agentclientprotocol.sdk.spec.AcpSchema.PromptResponse;
 import com.agentclientprotocol.sdk.spec.AcpSchema.StopReason;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.RepeatedTest;
 
@@ -67,7 +69,8 @@ class AcpTurnQueueStressTest {
 		final Set<String> sent = ConcurrentHashMap.newKeySet();
 
 		@Override
-		public void send(PromptRequest request, CancellationSignal stop, AcpTurnQueue.TurnCallback done) {
+		public void send(PromptRequest request, @Nullable AcpIdentity identity, CancellationSignal stop,
+				AcpTurnQueue.TurnCallback done) {
 			String text = AcpTurnQueueTest.text(request);
 			sent.add(text);
 			sentBySession.computeIfAbsent(request.sessionId(), id -> new CopyOnWriteArrayList<>()).add(text);

@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`contextWrite(AcpIdentityContext.with(identity))`) or on the thread (`AcpIdentityContext.callAs(identity, ..)`),
   such as an agent handler's, wins. One client connection serves every user of the application, and each message goes
   as the user of the request that sent it. A `prompt(request, stop)` cancels as the prompt's user, from any thread.
+  `AcpAsyncClient.currentIdentity()` and `AcpSyncClient.currentIdentity()` return who a call sent now from this thread
+  would go as (the thread's identity, else the capture's), so code that sends later from another thread can send as
+  that user (`AcpIdentityContext.runAs`); `AcpIdentityContext.resolveOnThread(capture)` is the same lookup. A call
+  decided to be for no one (`AcpIdentityContext.put(context, null)`, `callAs(null, ..)`, `runAs(null, ..)`) goes for no
+  one: the client asks no capture for it, so the thread that happens to send it cannot lend it a user.
 - **On the agent side, a framework adapter puts the user into the framework's security context: `AcpIdentityScope`.**
   Set it with `identityScope(scope)` on `AcpAgent.AsyncAgentBuilder`, `AcpAgent.SyncAgentBuilder` or
   `AcpAgentSupport.Builder`: a synchronous handler runs inside `scope.open(identity)` on its own thread, closed after,
@@ -171,7 +176,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `submit(sessionId, caller, () -> request)`, which the queue calls once when the turn starts, outside its lock; a
   supplier that throws, returns null or builds a request for another session fails its turn, and the next one starts.
   `QueuedTurn.request()` is an `Optional`, empty until such a turn starts; `caller()` is the caller given to `submit`,
-  for display, while the agent sees the caller the built request carries. At most `maxWaitingTurns` (default 32) wait
+  for display, while the agent sees the caller the built request carries. Each turn is sent as the user who submitted
+  it, found at `submit` on the submitting thread as the client would find it (`currentIdentity()`), however long it
+  waited and whichever thread sends it; a turn submitted for no one is sent for no one, never as the user of the
+  thread that delivered the previous answer. When a turn ends, its `response()` completes first, then
+  `TurnListener.turnFinished(turn, response, error)` is called with the answer or the error, and only then does the
+  session's next turn start, even one submitted from those callbacks. At most `maxWaitingTurns` (default 32) wait
   per session; one more is refused with `TurnQueueFullException` before anything is sent. `QueuedTurn.cancel()` removes a waiting turn without sending
   anything and stops the running one with `session/cancel`; `cancelAll(sessionId)` and `close()` do the same for a
   session and for the whole queue. `waitingTurns`, `turns` and a `TurnListener` (turn started, turn finished) are
@@ -181,6 +191,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking against earlier 0.83.0 snapshots, acp-turn-queue and identity:** `TurnListener.turnFinished(QueuedTurn)`
+  is now `turnFinished(QueuedTurn, PromptResponse, Throwable)`, called after the turn's `response()` has completed
+  (before, it was called first, and the next turn started before the response completed); a listener overriding the
+  one-argument method must move to the new one. A queued turn is sent as the user who submitted it, where before it
+  was sent as whoever the client's capture found on the thread that delivered the previous answer (often no one,
+  which `AcpSessionAccess.ownerOnly()` refused with `-32002`, or another user). `AcpIdentityContext.put(context,
+  null)` and `callAs(null, ..)` now mean "for no one" and stop the client asking its capture; before, `put` removed
+  the identity and `callAs(null, ..)` let the capture fill it in.
 - **Breaking: an HTTP connection is bound to the user who opened it.** The Streamable HTTP endpoint binds a connection
   to the identity of its `initialize` POST, and a WebSocket connection to that of its handshake. A later POST, GET or
   DELETE on the connection whose identity differs (by issuer and subject; an unauthenticated request and an
