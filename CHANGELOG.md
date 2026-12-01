@@ -290,6 +290,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`AcpJsonMapper.createDefault()` finds the JSON module from any thread.** When the thread's context class loader
   finds no usable `AcpJsonMapperSupplier` (it cannot see the JSON modules, or sees another copy of the SDK's classes),
   the SDK's own class loader is searched.
+- **A Micronaut application started with `Micronaut.run` no longer hangs on SIGTERM.** acp-micronaut's shutdown
+  hook closed the application context while Micronaut's own hook stopped the HTTP server, and each holds the lock
+  the other needs next (Micronaut's server stop holds the server and then stops the context; the context's close
+  holds the context and then stops the server), so the JVM deadlocked after the server had stopped. It showed
+  when the agent closed quickly, with nothing in flight. The runtime's hook now stops a started server before it
+  closes the context, as Micronaut's hook does, so one hook waits for the other. The agent still closes
+  gracefully, an `AutoCloseable` agent bean is still closed, and a stdio or in-process application, which has no
+  hook of Micronaut's, still has its context closed on SIGTERM.
 - The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
 
 ## [0.82.0] - 2026-11-28

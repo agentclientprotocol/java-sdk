@@ -86,6 +86,50 @@ class AgentProcessTest {
 		assertThat(AgentProcess.drained(stderr)).anyMatch(line -> line.contains("Stopping the ACP agent")).noneMatch(line -> line.contains(" ERROR "));
 	}
 
+	/**
+	 * Started with {@code Micronaut.run}, as most applications are, the process has two SIGTERM
+	 * hooks, Micronaut's (stop the server, then close the context) and the runtime's (close the
+	 * agent, then the context), which run at once. Both end, and the process exits. The server's
+	 * stop is held up for two seconds, as a larger application's is, so that the runtime's hook
+	 * goes on to close the context while Micronaut's still stops the server: before the runtime
+	 * stopped the server first, the two deadlocked every time.
+	 */
+	@Test
+	void httpStartedWithMicronautRunExitsOnSigterm() throws Exception {
+		Process agent = AgentProcess.start(MicronautRunApplication.class, "--acp.agent.transport.type=http",
+				"--micronaut.server.port=-1", "--acp.agent.transport.http.shutdown-timeout=2s",
+				"--" + MicronautRunApplication.SLOW_SERVER_STOP + "=2000");
+		List<String> stderr = AgentProcess.collectStderr(agent);
+		int port = awaitPort(stderr);
+		try (Socket socket = new Socket("localhost", port)) {
+			assertThat(socket.isConnected()).isTrue();
+		}
+
+		// SIGTERM, as in the tests above.
+		agent.toHandle().destroy();
+
+		if (!agent.waitFor(20, TimeUnit.SECONDS)) {
+			String dump = threadDump(agent);
+			agent.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+			System.out.println(dump);
+			throw new AssertionError("still running 20s after SIGTERM\n" + dump);
+		}
+		assertThat(AgentProcess.drained(stderr)).anyMatch(line -> line.contains("Stopping the ACP agent"))
+			.noneMatch(line -> line.contains(" ERROR "));
+	}
+
+	/** The process's threads, from {@code jcmd <pid> Thread.print}. */
+	private static String threadDump(Process process) throws Exception {
+		Process jcmd = new ProcessBuilder(System.getProperty("java.home") + "/bin/jcmd",
+				String.valueOf(process.pid()), "Thread.print")
+			.redirectErrorStream(true)
+			.start();
+		String dump = new String(jcmd.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		jcmd.waitFor(30, TimeUnit.SECONDS);
+		int deadlock = dump.indexOf("Found one Java-level deadlock");
+		return (deadlock >= 0) ? dump.substring(deadlock) : dump;
+	}
+
 	static int awaitPort(List<String> stderr) throws InterruptedException {
 		Pattern listening = Pattern.compile("ACP agent listening on port (\\d+)");
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);

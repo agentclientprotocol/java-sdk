@@ -96,7 +96,8 @@ import org.slf4j.LoggerFactory;
  * graceful shutdown, beside the server's own, which would otherwise wait for streams that never
  * end. On SIGTERM a JVM shutdown hook of the runtime's closes the agent, then the context. It is
  * registered whatever else runs: an application started without {@code Micronaut.run}, or
- * without an embedded server, has no hook of Micronaut's, and where Micronaut's hook runs too, the
+ * without an embedded server, has no hook of Micronaut's. Where Micronaut's hook runs too, both
+ * close the context as Micronaut's does, a started server first, so they cannot deadlock and the
  * context closes once. With {@code acp.agent.enabled=false} this bean does not exist.
  */
 @Singleton
@@ -134,6 +135,9 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 	private @Nullable AgentCandidate<?> agentBean;
 
 	private @Nullable Thread shutdownHook;
+
+	/** Micronaut's HTTP server, once it has started; the context's close stops it first. */
+	private volatile @Nullable EmbeddedServer server;
 
 	private boolean started;
 
@@ -364,7 +368,8 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 	/**
 	 * Closes the agent, then the context, on SIGTERM. Registered whether or not Micronaut has a hook
 	 * of its own: Micronaut registers one only for an embedded application that
-	 * {@code Micronaut.run} started, and a context closes once when both run.
+	 * {@code Micronaut.run} started. Where both run, they run at once, and each closes the context
+	 * the same way ({@link #closeContext()}), so the context closes once.
 	 */
 	private void registerShutdownHook() {
 		Thread hook = new Thread(this::onSignal, "acp-agent-shutdown-hook");
@@ -385,12 +390,34 @@ public final class AcpAgentRuntime implements ApplicationEventListener<StartupEv
 	 * SIGTERM: closes the agent itself first, since the context may still be starting (it
 	 * counts as running only once every startup listener has returned), then the context.
 	 */
-	private void onSignal() {
+	void onSignal() {
 		close();
 		closeContext();
 	}
 
+	/**
+	 * Records Micronaut's HTTP server once it has started, so that {@link #closeContext()} stops it
+	 * before the context.
+	 * @param started the server that published its {@code ServerStartupEvent}
+	 */
+	void serverStarted(EmbeddedServer started) {
+		this.server = started;
+	}
+
+	/**
+	 * Closes the context as Micronaut's own SIGTERM hook does: a started server first, then the
+	 * context. A server's stop holds the server's monitor while it stops the context, and the
+	 * context's stop holds the context's monitor while it stops the server bean; were this hook to
+	 * close the context first while Micronaut's hook stops the server, each would hold the monitor
+	 * the other waits for. In the one order, whichever comes second waits, then finds both stopped.
+	 * The server is stopped even when it no longer counts as running: it stops counting as running
+	 * as its stop begins, and stopping it again waits for that stop to end.
+	 */
 	private void closeContext() {
+		EmbeddedServer started = this.server;
+		if (started != null) {
+			started.stop();
+		}
 		if (context.isRunning()) {
 			context.close();
 		}

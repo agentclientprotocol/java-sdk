@@ -108,7 +108,10 @@ public final class Application {
   - **Closing.** After the agent has stopped, an `AutoCloseable` agent bean is closed.
   - **On SIGTERM**, the agent closes gracefully: the runtime registers a JVM shutdown hook that
     closes the agent, then the context. It does so also beside Micronaut's own hook, which
-    `Micronaut.run` registers only for an embedded server it started; the context closes once.
+    `Micronaut.run` registers only for an embedded server it started. The two run at once, and
+    the runtime's closes the context as Micronaut's does: Micronaut's HTTP server first, if it
+    started, then the context. Taken in that one order, neither hook waits on the other for
+    ever, and the context closes once.
   - **Closing over HTTP.** Open SSE streams end with a closing comment and in-flight prompts
     are cancelled, within `acp.agent.transport.http.shutdown-timeout`, so a stop never waits for
     a stream that does not end by itself. With `micronaut.lifecycle.graceful-shutdown.enabled=true`

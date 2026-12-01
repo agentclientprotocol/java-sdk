@@ -26,7 +26,12 @@ final class AgentProcess {
 
 	/** The command line that starts the application with the given arguments. */
 	static List<String> command(String... args) {
-		List<String> command = new ArrayList<>(List.of(java(), "-cp", classpath(), Application.class.getName()));
+		return command(Application.class, args);
+	}
+
+	/** The command line that starts the given main class with the given arguments. */
+	static List<String> command(Class<?> main, String... args) {
+		List<String> command = new ArrayList<>(List.of(java(), "-cp", classpath(), main.getName()));
 		command.addAll(List.of(args));
 		return command;
 	}
@@ -36,8 +41,12 @@ final class AgentProcess {
 	}
 
 	static Process start(String... args) {
+		return start(Application.class, args);
+	}
+
+	static Process start(Class<?> main, String... args) {
 		try {
-			return new ProcessBuilder(command(args)).start();
+			return new ProcessBuilder(command(main, args)).start();
 		}
 		catch (IOException ex) {
 			throw new UncheckedIOException(ex);
