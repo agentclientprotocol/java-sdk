@@ -79,7 +79,7 @@ class PromptCancellationSignalTest {
 
 			assertThat(answer.get(5, TimeUnit.SECONDS).stopReason()).isEqualTo(AcpSchema.StopReason.CANCELLED);
 			assertThat(stop.isCancelled()).isTrue();
-			assertThat(cancels.get()).isEqualTo(1);
+			awaitCancels(1);
 		}
 		finally {
 			client.close();
@@ -141,6 +141,20 @@ class PromptCancellationSignalTest {
 			endTurn.close();
 			other.closeGracefully().block(TIMEOUT);
 		}
+	}
+
+
+	/**
+	 * Waits until the agent's cancel handler has counted {@code count} cancels, then checks it. The
+	 * SDK answers the cancelled prompt and runs the agent's {@code session/cancel} handler
+	 * independently, so the answer can reach the client first.
+	 */
+	private void awaitCancels(int count) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (cancels.get() < count && System.nanoTime() < deadline) {
+			Thread.sleep(5);
+		}
+		assertThat(cancels.get()).isEqualTo(count);
 	}
 
 }
