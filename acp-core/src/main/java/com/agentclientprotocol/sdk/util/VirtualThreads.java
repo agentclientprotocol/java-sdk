@@ -25,13 +25,13 @@ import org.jspecify.annotations.Nullable;
 public final class VirtualThreads {
 
 	/** {@code Thread.ofVirtual().name(String).factory()}, or null before JDK 21. */
-	private static final @Nullable MethodHandle NAMED_FACTORY = namedFactory(true);
+	private static final @Nullable MethodHandle NAMED_FACTORY = namedFactory();
 
 	/**
 	 * {@code Thread.ofVirtual().name(String).inheritInheritableThreadLocals(false).factory()}, or
 	 * null before JDK 21.
 	 */
-	private static final @Nullable MethodHandle ISOLATED_FACTORY = namedFactory(false);
+	private static final @Nullable MethodHandle ISOLATED_FACTORY = isolatedFactory();
 
 	private static final @Nullable MethodHandle IS_VIRTUAL = isVirtualHandle();
 
@@ -169,31 +169,55 @@ public final class VirtualThreads {
 		}
 	}
 
-	/**
-	 * {@code name -> Thread.ofVirtual().name(name)[.inheritInheritableThreadLocals(false)].factory()},
-	 * or null before JDK 21.
+	/*
+	 * The two factory handles below are built without a branch: on JDK 17 each returns null at its
+	 * first lookup, and the coverage gate requires every branch of this class covered on 17 too.
 	 */
-	private static @Nullable MethodHandle namedFactory(boolean inheritThreadLocals) {
+
+	/** {@code name -> Thread.ofVirtual().name(name).factory()}, or null before JDK 21. */
+	private static @Nullable MethodHandle namedFactory() {
 		try {
-			MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-			Class<?> builder = Class.forName("java.lang.Thread$Builder");
-			Class<?> ofVirtual = Class.forName("java.lang.Thread$Builder$OfVirtual");
-			MethodHandle create = lookup.findStatic(Thread.class, "ofVirtual", MethodType.methodType(ofVirtual));
-			MethodHandle name = lookup.findVirtual(ofVirtual, "name", MethodType.methodType(ofVirtual, String.class));
-			MethodHandle factory = lookup.findVirtual(builder, "factory", MethodType.methodType(ThreadFactory.class));
-			// name -> Thread.ofVirtual().name(name)
-			MethodHandle named = MethodHandles.collectArguments(name, 0, create);
-			if (!inheritThreadLocals) {
-				MethodHandle inherit = lookup.findVirtual(ofVirtual, "inheritInheritableThreadLocals",
-						MethodType.methodType(ofVirtual, boolean.class));
-				named = MethodHandles.filterReturnValue(named, MethodHandles.insertArguments(inherit, 1, false));
-			}
-			return MethodHandles.filterReturnValue(named,
-					factory.asType(MethodType.methodType(ThreadFactory.class, ofVirtual)));
+			return MethodHandles.filterReturnValue(namedBuilder(), builderFactory());
 		}
 		catch (ReflectiveOperationException | RuntimeException e) {
 			return null;
 		}
+	}
+
+	/**
+	 * {@code name -> Thread.ofVirtual().name(name).inheritInheritableThreadLocals(false).factory()},
+	 * or null before JDK 21.
+	 */
+	private static @Nullable MethodHandle isolatedFactory() {
+		try {
+			Class<?> ofVirtual = Class.forName("java.lang.Thread$Builder$OfVirtual");
+			MethodHandle inherit = MethodHandles.publicLookup()
+				.findVirtual(ofVirtual, "inheritInheritableThreadLocals", MethodType.methodType(ofVirtual, boolean.class));
+			MethodHandle isolated = MethodHandles.filterReturnValue(namedBuilder(),
+					MethodHandles.insertArguments(inherit, 1, false));
+			return MethodHandles.filterReturnValue(isolated, builderFactory());
+		}
+		catch (ReflectiveOperationException | RuntimeException e) {
+			return null;
+		}
+	}
+
+	/** {@code name -> Thread.ofVirtual().name(name)}; throws before JDK 21. */
+	private static MethodHandle namedBuilder() throws ReflectiveOperationException {
+		MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+		Class<?> ofVirtual = Class.forName("java.lang.Thread$Builder$OfVirtual");
+		MethodHandle create = lookup.findStatic(Thread.class, "ofVirtual", MethodType.methodType(ofVirtual));
+		MethodHandle name = lookup.findVirtual(ofVirtual, "name", MethodType.methodType(ofVirtual, String.class));
+		return MethodHandles.collectArguments(name, 0, create);
+	}
+
+	/** {@code builder -> builder.factory()}, typed from {@code Thread.Builder.OfVirtual}; throws before JDK 21. */
+	private static MethodHandle builderFactory() throws ReflectiveOperationException {
+		Class<?> builder = Class.forName("java.lang.Thread$Builder");
+		Class<?> ofVirtual = Class.forName("java.lang.Thread$Builder$OfVirtual");
+		MethodHandle factory = MethodHandles.publicLookup()
+			.findVirtual(builder, "factory", MethodType.methodType(ThreadFactory.class));
+		return factory.asType(MethodType.methodType(ThreadFactory.class, ofVirtual));
 	}
 
 	private static @Nullable MethodHandle isVirtualHandle() {
