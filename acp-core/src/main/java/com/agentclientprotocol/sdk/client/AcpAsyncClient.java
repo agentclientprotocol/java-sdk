@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.agentclientprotocol.sdk.annotation.UnstableAcpApi;
@@ -29,6 +30,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
+import reactor.core.Disposables;
 import reactor.core.publisher.Mono;
 
 /**
@@ -660,16 +662,32 @@ public class AcpAsyncClient {
 
 	private Mono<AcpSchema.PromptResponse> promptUntilStopped(AcpSchema.PromptRequest request, CancellationSignal stop) {
 		return Mono.create(sink -> {
+			// Set before the answer is passed on: the caller may cancel the signal as soon as it has
+			// the answer, even before the signal is watched below, and that must send nothing.
+			AtomicBoolean answered = new AtomicBoolean();
+			Disposable.Swap cancel = Disposables.swap();
 			// The prompt is subscribed first, so its request is handed to the transport before
 			// a session/cancel the signal triggers.
-			Disposable prompt = prompt(request).contextWrite(sink.contextView())
-				.subscribe(sink::success, sink::error, () -> sink.success());
-			Disposable cancel = stop.whenCancelled()
-				.then(Mono.defer(() -> cancel(new AcpSchema.CancelNotification(request.sessionId()))))
+			Disposable prompt = prompt(request).contextWrite(sink.contextView()).subscribe(response -> {
+				answered.set(true);
+				cancel.dispose();
+				sink.success(response);
+			}, error -> {
+				answered.set(true);
+				cancel.dispose();
+				sink.error(error);
+			}, () -> {
+				answered.set(true);
+				cancel.dispose();
+				sink.success();
+			});
+			cancel.update(stop.whenCancelled()
+				.then(Mono.defer(() -> answered.get() ? Mono.<Void>empty()
+						: cancel(new AcpSchema.CancelNotification(request.sessionId()))))
 				.contextWrite(sink.contextView())
 				.subscribe(v -> {
 				}, error -> logger.debug("No session/cancel sent for session {}: {}", request.sessionId(),
-						error.getMessage()));
+						error.getMessage())));
 			sink.onDispose(() -> {
 				cancel.dispose();
 				prompt.dispose();

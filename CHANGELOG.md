@@ -289,6 +289,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `CancellationSignal` cancelled the moment the prompt's answer arrives sends nothing.** `prompt(request, stop)`
+  stopped watching the signal only after it had passed the answer on, so a caller that cancelled the signal on the
+  answer (or another thread doing so at that moment) could still send a `session/cancel` for a finished turn. The
+  client now stops watching the signal before it passes the answer on.
 - **`AcpJsonMapper.createDefault()` finds the JSON module from any thread.** When the thread's context class loader
   finds no usable `AcpJsonMapperSupplier` (it cannot see the JSON modules, or sees another copy of the SDK's classes),
   the SDK's own class loader is searched.
