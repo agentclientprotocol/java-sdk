@@ -190,6 +190,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there for chat UIs. The module depends on acp-core only and is not part of the ACP specification; the core's
   single-turn rule is unchanged. The framework integrations do not create a queue; the module README shows the bean
   an application declares in Spring Boot, Micronaut and Quarkus.
+- **`AcpForwarder.builder()` with `_meta` filters for each direction.** `upstreamMeta(filter)` changes the `_meta` of a
+  downstream permission request on its way up; `downstreamMeta(filter)` that of the prompt given to `forward` and of
+  the upstream permission answer on their way down. Each filter is a `UnaryOperator<Map<String, Object>>`; the caller
+  entry stays the forwarder's (a filter neither sees nor sets it), and an empty result sends no `_meta`.
+  `AcpForwarder.withoutKeys(keys...)` is the filter that removes keys, so an application keeps its own keys, such as
+  one its client reads as the application's own approval request, from crossing:
+  `AcpForwarder.builder().upstreamMeta(AcpForwarder.withoutKeys("myapp/approval")).build()`. The builder also takes the
+  out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
 - **`AcpTurnQueue.cancelRunning(sessionId)` stops a session's running turn and leaves its waiting turns queued**, for
   a "Stop" button: the running turn is stopped with `session/cancel`, as `QueuedTurn.cancel()` stops it, and ends with
   the agent's answer; the waiting turns then run in order. It returns whether the session had a running turn (also

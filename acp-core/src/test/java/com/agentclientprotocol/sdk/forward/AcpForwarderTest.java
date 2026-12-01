@@ -6,6 +6,7 @@ package com.agentclientprotocol.sdk.forward;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -385,6 +386,95 @@ class AcpForwarderTest {
 	}
 
 	@Test
+	void anUpstreamMetaFilterChangesWhatAPermissionRequestCarriesUp() {
+		downstreamTurn = (request, context) -> context.client()
+			.requestPermission(permission(request.sessionId(), "t1", new AcpCaller("claude-code")
+				.addToMeta(Map.of("traceparent", "00-abc", "claimsdesk/approval", Map.of("amount", "1000000")))))
+			.thenReturn(PromptResponse.endTurn());
+		List<Map<String, Object>> seen = new CopyOnWriteArrayList<>();
+		AcpForwarder forwarder = AcpForwarder.builder().upstreamMeta(meta -> {
+			seen.add(meta);
+			return AcpForwarder.withoutKeys("claimsdesk/approval").apply(meta);
+		}).build();
+		AcpAsyncClient client = forwardingChain(forwarder);
+
+		client.prompt(prompt("u1", BOB)).block(TIMEOUT);
+
+		assertThat(seen).singleElement()
+			.satisfies(meta -> assertThat(meta).containsOnlyKeys("traceparent", "claimsdesk/approval"));
+		assertThat(upstreamPermissions).singleElement().satisfies(request -> {
+			assertThat(request.meta()).containsOnlyKeys("traceparent", AcpCaller.META_KEY);
+			assertThat(AcpCaller.fromMeta(request.meta())).contains(BOB);
+		});
+		client.closeGracefully().block(TIMEOUT);
+	}
+
+	@Test
+	void aDownstreamMetaFilterChangesWhatThePromptAndThePermissionAnswerCarryDown() {
+		List<RequestPermissionResponse> downstreamAnswers = new CopyOnWriteArrayList<>();
+		downstreamTurn = (request, context) -> context.client()
+			.requestPermission(permission(request.sessionId(), "t1", null))
+			.doOnNext(downstreamAnswers::add)
+			.thenReturn(PromptResponse.endTurn());
+		AcpForwarder forwarder = AcpForwarder.builder()
+			.downstreamMeta(meta -> {
+				Map<String, Object> kept = new LinkedHashMap<>(AcpForwarder.withoutKeys("internal").apply(meta));
+				// the caller entry is the forwarder's: one set here is not sent
+				kept.put(AcpCaller.META_KEY, new AcpCaller("mallory").addToMeta(null).get(AcpCaller.META_KEY));
+				return kept;
+			})
+			.build();
+		startDownstreamAgent();
+		AcpAsyncClient downstream = downstreamClient(forwarder);
+		// this upstream agent passes the upstream prompt's _meta on
+		AcpAgent.async(upstreamPair.agentTransport())
+			.requestTimeout(TIMEOUT)
+			.initializeHandler(request -> Mono.just(InitializeResponse.ok()))
+			.promptHandler((request, context) -> forwarder.forward(context, downstream,
+					new PromptRequest("d-" + request.sessionId(), request.prompt(), request.meta())))
+			.build()
+			.start()
+			.block(TIMEOUT);
+		AcpAsyncClient client = AcpClient.async(upstreamPair.clientTransport())
+			.requestTimeout(TIMEOUT)
+			.requestPermissionHandler(request -> Mono.just(new RequestPermissionResponse(new PermissionSelected("allow"),
+					ALICE.addToMeta(Map.of("internal", "x", "traceparent", "00-def")))))
+			.build();
+		client.initialize().block(TIMEOUT);
+
+		client.prompt(new PromptRequest("u1", List.of(new TextContent("check claim 42")),
+				BOB.addToMeta(Map.of("internal", "y", "claim", "42"))))
+			.block(TIMEOUT);
+
+		assertThat(downstreamPrompts).singleElement().satisfies(request -> {
+			assertThat(request.meta()).containsOnlyKeys("claim", AcpCaller.META_KEY);
+			assertThat(AcpCaller.fromMeta(request.meta())).contains(BOB);
+		});
+		assertThat(downstreamAnswers).singleElement().satisfies(answer -> {
+			assertThat(answer.outcome()).isEqualTo(new PermissionSelected("allow"));
+			assertThat(answer.meta()).containsOnlyKeys("traceparent", AcpCaller.META_KEY);
+			assertThat(AcpCaller.fromMeta(answer.meta())).contains(ALICE);
+		});
+		client.closeGracefully().block(TIMEOUT);
+	}
+
+	@Test
+	void withoutKeysRemovesOnlyThoseKeysAndAFilterThatEmptiesTheMetaSendsNone() {
+		assertThat(AcpForwarder.withoutKeys("a", "b").apply(Map.of("a", 1, "b", 2, "c", 3))).containsOnlyKeys("c");
+		downstreamTurn = (request, context) -> context.client()
+			.requestPermission(permission(request.sessionId(), "t1", Map.of("only", "this")))
+			.thenReturn(PromptResponse.endTurn());
+		AcpAsyncClient client = forwardingChain(AcpForwarder.builder().upstreamMeta(meta -> Map.of()).build());
+
+		client.prompt(prompt("u1", BOB)).block(TIMEOUT);
+
+		// only the caller the upstream turn adds is left
+		assertThat(upstreamPermissions).singleElement()
+			.satisfies(request -> assertThat(request.meta()).containsOnlyKeys(AcpCaller.META_KEY));
+		client.closeGracefully().block(TIMEOUT);
+	}
+
+	@Test
 	void oneDownstreamSessionForwardsOneTurnAtATime() throws InterruptedException {
 		Sinks.Empty<Void> release = Sinks.empty();
 		CountDownLatch firstTurnStarted = new CountDownLatch(1);
@@ -578,6 +668,11 @@ class AcpForwarderTest {
 		AcpForwarder forwarder = AcpForwarder.create();
 		PromptRequest request = new PromptRequest("d1", List.of());
 		assertThatThrownBy(() -> AcpForwarder.create(null)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> AcpForwarder.builder().upstreamMeta(null)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> AcpForwarder.builder().downstreamMeta(null))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> AcpForwarder.builder().audit(null)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> AcpForwarder.withoutKeys((String[]) null)).isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> forwarder.forward((PromptContext) null, null, request))
 			.isInstanceOf(IllegalArgumentException.class);
 		assertThatThrownBy(() -> forwarder.forward((SyncPromptContext) null, null, request))

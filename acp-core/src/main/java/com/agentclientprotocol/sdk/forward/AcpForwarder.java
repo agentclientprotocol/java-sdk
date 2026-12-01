@@ -4,12 +4,15 @@
 
 package com.agentclientprotocol.sdk.forward;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import com.agentclientprotocol.sdk.agent.PromptContext;
 import com.agentclientprotocol.sdk.agent.SyncPromptContext;
@@ -75,7 +78,14 @@ import reactor.util.context.Context;
  * the upstream context adds the upstream turn's caller ({@link PromptContext#getCaller()}): the
  * person the upstream turn is for, not whom the downstream agent named. The upstream answer goes
  * back to the downstream agent unchanged, with the caller of the person who answered in its
- * {@code _meta}.
+ * {@code _meta}. A {@code _meta} filter given to the {@link #builder() builder} changes the rest of
+ * that {@code _meta} on its way.
+ *
+ * <p><b>Filtering {@code _meta}.</b> What one agent puts in {@code _meta} reaches the other
+ * unchanged, apart from the caller entry. To keep an application's own keys from crossing, such as
+ * a key the upstream client reads as the application's own request, give the forwarder a filter
+ * for each direction ({@link Builder#upstreamMeta}, {@link Builder#downstreamMeta}), for example
+ * {@code AcpForwarder.builder().upstreamMeta(AcpForwarder.withoutKeys("myapp/approval")).build()}.
  *
  * <p><b>The caller passed on.</b> {@code forward} sends the downstream prompt with the upstream
  * turn's caller added to its {@code _meta} ({@link AcpCaller#addToMeta}), unless the request
@@ -131,9 +141,19 @@ public final class AcpForwarder {
 	/** Hears of each forwarded prompt and permission answer. */
 	private final Audit audit;
 
-	private AcpForwarder(Consumer<SessionNotification> outOfTurnUpdates, Audit audit) {
+	/** Filters the {@code _meta} of a permission request on its way up; null passes it unchanged. */
+	private final @Nullable UnaryOperator<Map<String, Object>> upstreamMeta;
+
+	/** Filters the {@code _meta} of a prompt or permission answer on its way down; null passes it unchanged. */
+	private final @Nullable UnaryOperator<Map<String, Object>> downstreamMeta;
+
+	private AcpForwarder(Consumer<SessionNotification> outOfTurnUpdates, Audit audit,
+			@Nullable UnaryOperator<Map<String, Object>> upstreamMeta,
+			@Nullable UnaryOperator<Map<String, Object>> downstreamMeta) {
 		this.outOfTurnUpdates = outOfTurnUpdates;
 		this.audit = audit;
+		this.upstreamMeta = upstreamMeta;
+		this.downstreamMeta = downstreamMeta;
 	}
 
 	/**
@@ -187,7 +207,7 @@ public final class AcpForwarder {
 	 * @return a new forwarder
 	 */
 	public static AcpForwarder create() {
-		return new AcpForwarder(AcpForwarder::dropOutOfTurn, Audit.NONE);
+		return builder().build();
 	}
 
 	private static void dropOutOfTurn(SessionNotification notification) {
@@ -216,9 +236,114 @@ public final class AcpForwarder {
 	 * @return a new forwarder
 	 */
 	public static AcpForwarder create(Consumer<SessionNotification> outOfTurnUpdates, Audit audit) {
-		Assert.notNull(outOfTurnUpdates, "The out-of-turn update handler must not be null");
-		Assert.notNull(audit, "The audit must not be null");
-		return new AcpForwarder(outOfTurnUpdates, audit);
+		return builder().outOfTurnUpdates(outOfTurnUpdates).audit(audit).build();
+	}
+
+	/**
+	 * Returns a builder for a forwarder with any of the options {@link #create(Consumer, Audit)}
+	 * takes, and filters for the {@code _meta} it passes on.
+	 * @return a new builder
+	 */
+	public static Builder builder() {
+		return new Builder();
+	}
+
+	/**
+	 * Returns a {@code _meta} filter that removes the given keys and keeps every other entry, for
+	 * {@link Builder#upstreamMeta} and {@link Builder#downstreamMeta}.
+	 * @param keys the keys to remove
+	 * @return the filter
+	 */
+	public static UnaryOperator<Map<String, Object>> withoutKeys(String... keys) {
+		Assert.notNull(keys, "The keys must not be null");
+		List<String> removed = List.of(keys);
+		return meta -> {
+			Map<String, Object> kept = new LinkedHashMap<>(meta);
+			kept.keySet().removeAll(removed);
+			return kept;
+		};
+	}
+
+	/**
+	 * Builds an {@link AcpForwarder}. Every option has the default {@link #create()} uses.
+	 */
+	public static final class Builder {
+
+		private Consumer<SessionNotification> outOfTurnUpdates = AcpForwarder::dropOutOfTurn;
+
+		private Audit audit = Audit.NONE;
+
+		private @Nullable UnaryOperator<Map<String, Object>> upstreamMeta;
+
+		private @Nullable UnaryOperator<Map<String, Object>> downstreamMeta;
+
+		private Builder() {
+		}
+
+		/**
+		 * Sets what receives a session update that arrives outside a forwarded turn, as
+		 * {@link #create(Consumer)} describes. Default: dropped with a DEBUG log.
+		 * @param outOfTurnUpdates what receives each such update
+		 * @return this builder
+		 */
+		public Builder outOfTurnUpdates(Consumer<SessionNotification> outOfTurnUpdates) {
+			Assert.notNull(outOfTurnUpdates, "The out-of-turn update handler must not be null");
+			this.outOfTurnUpdates = outOfTurnUpdates;
+			return this;
+		}
+
+		/**
+		 * Sets what hears of each forwarded prompt and permission answer. Default:
+		 * {@link Audit#NONE}.
+		 * @param audit the audit
+		 * @return this builder
+		 */
+		public Builder audit(Audit audit) {
+			Assert.notNull(audit, "The audit must not be null");
+			this.audit = audit;
+			return this;
+		}
+
+		/**
+		 * Sets the filter for the {@code _meta} of a downstream permission request on its way up
+		 * to the upstream client. It is given the {@code _meta} without its caller entry, which
+		 * the upstream turn's caller replaces in any case, and returns what goes up; an empty map
+		 * sends none. It is called on the downstream client's handler thread; keep it quick. An
+		 * exception it throws fails the forwarding of that request. Default: unchanged.
+		 * @param filter the filter
+		 * @return this builder
+		 * @see AcpForwarder#withoutKeys
+		 */
+		public Builder upstreamMeta(UnaryOperator<Map<String, Object>> filter) {
+			Assert.notNull(filter, "The upstream _meta filter must not be null");
+			this.upstreamMeta = filter;
+			return this;
+		}
+
+		/**
+		 * Sets the filter for the {@code _meta} the forwarder passes down to the downstream agent:
+		 * that of the prompt given to {@code forward}, and that of the upstream answer to a
+		 * permission request. The caller entry is the forwarder's: the filter does not see it, and
+		 * the entry goes down as the class describes whatever the filter returns. An empty map
+		 * sends none. An exception it throws fails that forward or that answer. Default: unchanged.
+		 * @param filter the filter
+		 * @return this builder
+		 * @see AcpForwarder#withoutKeys
+		 */
+		public Builder downstreamMeta(UnaryOperator<Map<String, Object>> filter) {
+			Assert.notNull(filter, "The downstream _meta filter must not be null");
+			this.downstreamMeta = filter;
+			return this;
+		}
+
+		/**
+		 * Builds the forwarder.
+		 * @return a new forwarder
+		 */
+		public AcpForwarder build() {
+			return new AcpForwarder(this.outOfTurnUpdates, this.audit, this.upstreamMeta, this.downstreamMeta);
+		}
+
 	}
 
 
@@ -282,7 +407,8 @@ public final class AcpForwarder {
 			audit(Kind.PROMPT, upstream, request.sessionId(), upstream.getIdentity());
 			CancellationSignal stop = new CancellationSignal();
 			Disposable cancelling = upstream.whenCancelled().subscribe(null, null, stop::cancel);
-			return downstream.prompt(withCaller(request, upstream.getCaller()), stop)
+			PromptRequest filtered = withCaller(downstreamFiltered(request), upstream.getCaller());
+			return downstream.prompt(filtered, stop)
 				.contextWrite(context -> asTurnUser(context, upstream))
 				.doFinally(signal -> {
 					cancelling.dispose();
@@ -312,7 +438,7 @@ public final class AcpForwarder {
 		Disposable cancelling = context.whenCancelled().subscribe(null, null, stop::cancel);
 		try {
 			audit(Kind.PROMPT, context, request.sessionId(), context.getIdentity());
-			PromptRequest withCaller = withCaller(request, context.getCaller());
+			PromptRequest withCaller = withCaller(downstreamFiltered(request), context.getCaller());
 			return AcpIdentityContext.callAs(context.getIdentity(), () -> downstream.prompt(withCaller, stop));
 		}
 		catch (RuntimeException e) {
@@ -354,12 +480,12 @@ public final class AcpForwarder {
 			}
 			return upstream.client()
 				.requestPermissionAttributed(new RequestPermissionRequest(upstream.getSessionId(), request.toolCall(),
-						request.options(), withoutCaller(request.meta())))
+						request.options(), filtered(withoutCaller(request.meta()), this.upstreamMeta)))
 				.flatMap(answer -> {
 					audit(Kind.PERMISSION_ANSWER, upstream, request.sessionId(), answer.identity());
 					// The upstream answerer answers the downstream request too.
 					AcpReply<RequestPermissionResponse> reply = AcpReply.create();
-					reply.complete(answer.value(), answer.identity());
+					reply.complete(downstreamFiltered(answer.value()), answer.identity());
 					return reply.asMono();
 				});
 		});
@@ -384,6 +510,43 @@ public final class AcpForwarder {
 			return request;
 		}
 		return new PromptRequest(request.sessionId(), request.prompt(), caller.addToMeta(meta));
+	}
+
+	/** The prompt with its {@code _meta} through the downstream filter. */
+	private PromptRequest downstreamFiltered(PromptRequest request) {
+		if (this.downstreamMeta == null || request.meta() == null) {
+			return request;
+		}
+		return new PromptRequest(request.sessionId(), request.prompt(), filtered(request.meta(), this.downstreamMeta));
+	}
+
+	/** The answer with its {@code _meta} through the downstream filter. */
+	private RequestPermissionResponse downstreamFiltered(RequestPermissionResponse answer) {
+		if (this.downstreamMeta == null || answer.meta() == null) {
+			return answer;
+		}
+		return new RequestPermissionResponse(answer.outcome(), filtered(answer.meta(), this.downstreamMeta));
+	}
+
+	/**
+	 * The {@code _meta} through {@code filter}, which sees it without the caller entry; the caller
+	 * entry, if any, is kept as it was. Unchanged when there is no filter or no {@code _meta}; null
+	 * when nothing is left.
+	 */
+	private static @Nullable Map<String, Object> filtered(@Nullable Map<String, Object> meta,
+			@Nullable UnaryOperator<Map<String, Object>> filter) {
+		if (meta == null || filter == null) {
+			return meta;
+		}
+		Map<String, Object> rest = new LinkedHashMap<>(meta);
+		Object caller = rest.remove(AcpCaller.META_KEY);
+		Map<String, Object> kept = new LinkedHashMap<>(
+				Objects.requireNonNull(filter.apply(Collections.unmodifiableMap(rest)), "A _meta filter returned null"));
+		kept.remove(AcpCaller.META_KEY);
+		if (caller != null) {
+			kept.put(AcpCaller.META_KEY, caller);
+		}
+		return kept.isEmpty() ? null : kept;
 	}
 
 	/** The {@code _meta} without a caller entry; null when nothing else is left. */
