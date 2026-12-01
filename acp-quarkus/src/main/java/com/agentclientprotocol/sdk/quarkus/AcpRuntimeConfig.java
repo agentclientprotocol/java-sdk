@@ -274,6 +274,16 @@ public interface AcpRuntimeConfig {
 		Optional<Duration> promptTimeout();
 
 		/**
+		 * How long the requests that set up a session ({@code session/new}, {@code session/load},
+		 * {@code session/resume}, {@code session/fork}) may wait for their answers instead of the
+		 * request timeout, for an agent slow to start a session, such as a CLI started through
+		 * {@code npx} for the first time. Unset (the default) for the request timeout; zero means
+		 * no limit. Maps to {@code AcpClient.AsyncSpec.sessionSetupTimeout}.
+		 * @return the session setup timeout
+		 */
+		Optional<Duration> sessionSetupTimeout();
+
+		/**
 		 * Returns the client transport's properties, {@code quarkus.acp.client.transport.*}.
 		 * @return the transport settings
 		 */

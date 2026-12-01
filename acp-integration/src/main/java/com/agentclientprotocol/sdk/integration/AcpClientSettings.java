@@ -29,6 +29,7 @@ import org.jspecify.annotations.Nullable;
  * <pre>
  * request-timeout                         SDK default, 60s
  * prompt-timeout                          none
+ * session-setup-timeout                   the request timeout
  * transport.type                          stdio | websocket | http (else inferred)
  * transport.stdio.command, args, env      the agent process to start
  * transport.websocket.uri                 ws://host:port/acp
@@ -42,6 +43,9 @@ import org.jspecify.annotations.Nullable;
  * the SDK default
  * @param promptTimeout how long a prompt may wait for its answer, apart from the request timeout;
  * null for none
+ * @param sessionSetupTimeout how long {@code session/new}, {@code session/load},
+ * {@code session/resume} and {@code session/fork} may wait for their answers instead of the
+ * request timeout; null for the request timeout, zero for no limit
  * @param transport the transport, or null to infer it from the one transport configured
  * @param stdio the agent process a stdio client starts
  * @param websocket the WebSocket endpoint
@@ -49,7 +53,7 @@ import org.jspecify.annotations.Nullable;
  * @param capabilities the capabilities the client advertises
  */
 public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Duration promptTimeout,
-		@Nullable AcpTransportType transport, Stdio stdio, WebSocket websocket, Http http, Capabilities capabilities) {
+		@Nullable Duration sessionSetupTimeout, @Nullable AcpTransportType transport, Stdio stdio, WebSocket websocket, Http http, Capabilities capabilities) {
 
 	/** The default WebSocket connect timeout: 10 seconds. */
 	public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
@@ -196,6 +200,7 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		SettingsReader read = new SettingsReader(source, prefix);
 		Builder builder = builder().requestTimeout(read.duration("request-timeout"))
 			.promptTimeout(read.duration("prompt-timeout"))
+			.sessionSetupTimeout(read.duration("session-setup-timeout"))
 			.transport(read.transportType("transport.type"))
 			.stdioCommand(read.string("transport.stdio.command"))
 			.stdioArgs(read.list("transport.stdio.args"))
@@ -223,6 +228,8 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		private @Nullable Duration requestTimeout;
 
 		private @Nullable Duration promptTimeout;
+
+		private @Nullable Duration sessionSetupTimeout;
 
 		private @Nullable AcpTransportType transport;
 
@@ -261,6 +268,19 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		 */
 		public Builder promptTimeout(@Nullable Duration promptTimeout) {
 			this.promptTimeout = promptTimeout;
+			return this;
+		}
+
+		/**
+		 * Sets how long the requests that set up a session ({@code session/new},
+		 * {@code session/load}, {@code session/resume}, {@code session/fork}) may wait for their
+		 * answers instead of the request timeout, for an agent slow to start a session.
+		 * @param sessionSetupTimeout the timeout, zero for no limit, or null for the request
+		 * timeout
+		 * @return this builder
+		 */
+		public Builder sessionSetupTimeout(@Nullable Duration sessionSetupTimeout) {
+			this.sessionSetupTimeout = sessionSetupTimeout;
 			return this;
 		}
 
@@ -352,7 +372,7 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		 * @return the settings
 		 */
 		public AcpClientSettings build() {
-			return new AcpClientSettings(requestTimeout, promptTimeout, transport,
+			return new AcpClientSettings(requestTimeout, promptTimeout, sessionSetupTimeout, transport,
 					new Stdio(stdioCommand, stdioArgs, stdioEnv), new WebSocket(websocketUri, websocketConnectTimeout),
 					new Http(httpUri), capabilities);
 		}

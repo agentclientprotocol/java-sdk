@@ -25,6 +25,7 @@ class AcpClientPropertiesTests {
 			// Unset: the SDK default
 			assertThat(props.getRequestTimeout()).isNull();
 			assertThat(props.getPromptTimeout()).isNull();
+			assertThat(props.getSessionSetupTimeout()).isNull();
 			assertThat(props.getTransport().getType()).isNull();
 			assertThat(props.getTransport().getWebsocket().getUri()).isNull();
 			assertThat(props.getTransport().getWebsocket().getConnectTimeout()).isEqualTo(Duration.ofSeconds(10));
@@ -50,6 +51,16 @@ class AcpClientPropertiesTests {
 		this.runner.withPropertyValues("spring.acp.client.prompt-timeout=10m").run(context -> {
 			AcpClientProperties props = context.getBean(AcpClientProperties.class);
 			assertThat(props.getPromptTimeout()).isEqualTo(Duration.ofMinutes(10));
+		});
+	}
+
+	@Test
+	void sessionSetupTimeoutBindsOntoTheSettings() {
+		this.runner.withPropertyValues("spring.acp.client.session-setup-timeout=15m").run(context -> {
+			AcpClientProperties props = context.getBean(AcpClientProperties.class);
+			assertThat(props.getSessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
+			assertThat(props.toSettings().sessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
+			assertThat(props.toSettings().requestTimeout()).isNull();
 		});
 	}
 

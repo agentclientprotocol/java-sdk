@@ -21,7 +21,6 @@ import com.agentclientprotocol.sdk.error.AcpProtocolException;
 import com.agentclientprotocol.sdk.spec.AcpClientSession;
 import com.agentclientprotocol.sdk.spec.AcpClientTransport;
 import com.agentclientprotocol.sdk.spec.AcpSchema;
-import com.agentclientprotocol.sdk.spec.AcpSession;
 import com.agentclientprotocol.sdk.spec.ExtensionMethods;
 import com.agentclientprotocol.sdk.util.Assert;
 import com.agentclientprotocol.sdk.util.HandlerContexts;
@@ -100,7 +99,10 @@ import reactor.core.scheduler.Schedulers;
  *
  * <p>Requests wait at most 60 seconds unless the builder's {@code requestTimeout} says otherwise.
  * A prompt is the exception: its answer comes only at the end of its turn, so it waits as long as
- * the turn takes unless the builder's {@code promptTimeout} sets a limit. When a timeout passes, or
+ * the turn takes unless the builder's {@code promptTimeout} sets a limit. The requests that set up a
+ * session ({@code session/new}, {@code session/load}, {@code session/resume}, {@code session/fork})
+ * can be given a longer limit of their own with {@code sessionSetupTimeout}, for an agent slow to
+ * start a session. When a timeout passes, or
  * the caller disposes a request's {@code Mono}, the client sends the agent a
  * {@code $/cancel_request} and the call fails; a Java agent then cancels the handler, which for a
  * prompt ends the turn. To stop a turn and still receive its answer, pass a
@@ -209,13 +211,8 @@ public interface AcpClient {
 
 		private final AcpClientTransport transport;
 
-		/** The SDK's one default request timeout, the same as the agent builders'. */
-		private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(60);
-
-		private Duration requestTimeout = DEFAULT_REQUEST_TIMEOUT;
-
-		/** How long a prompt turn may take; null for no limit (the default). */
-		private @Nullable Duration promptTimeout;
+		/** The request, prompt and session setup timeouts. */
+		private ClientTimeouts timeouts = ClientTimeouts.DEFAULTS;
 
 		private AcpSchema.@Nullable ClientCapabilities clientCapabilities;
 
@@ -249,14 +246,14 @@ public interface AcpClient {
 		 * {@link java.util.concurrent.TimeoutException} and the client sends the agent a
 		 * {@code $/cancel_request}; a Java agent then cancels the handler. Default: 60 seconds, as for the agent builders.
 		 * {@code session/prompt} is not bound by it, since its answer comes only at the end of the
-		 * turn; see {@code promptTimeout}.
+		 * turn; see {@code promptTimeout}. The requests that set up a session wait
+		 * {@code sessionSetupTimeout} instead when it is set.
 		 * @param requestTimeout the timeout
 		 * @return this builder
 		 * @throws IllegalArgumentException if {@code requestTimeout} is null
 		 */
 		public AsyncSpec requestTimeout(Duration requestTimeout) {
-			Assert.notNull(requestTimeout, "Request timeout must not be null");
-			this.requestTimeout = requestTimeout;
+			this.timeouts = this.timeouts.withRequestTimeout(requestTimeout);
 			return this;
 		}
 
@@ -273,9 +270,28 @@ public interface AcpClient {
 		 * @throws IllegalArgumentException if {@code promptTimeout} is null or negative
 		 */
 		public AsyncSpec promptTimeout(Duration promptTimeout) {
-			Assert.notNull(promptTimeout, "Prompt timeout must not be null");
-			Assert.isTrue(!promptTimeout.isNegative(), "Prompt timeout must not be negative");
-			this.promptTimeout = promptTimeout.isZero() ? null : promptTimeout;
+			this.timeouts = this.timeouts.withPromptTimeout(promptTimeout);
+			return this;
+		}
+
+		/**
+		 * Sets how long the client waits for the agent to answer a request that sets up a session:
+		 * {@code session/new}, {@code session/load}, {@code session/resume} and
+		 * {@code session/fork}, in place of the request timeout. An agent that starts a process or
+		 * a model connection for each session can take longer to answer them than anything else,
+		 * for example an agentic CLI started through {@code npx} for the first time, which
+		 * downloads it; raising only this limit keeps the request timeout short for the other
+		 * calls. When it passes, the call fails with a {@link java.util.concurrent.TimeoutException}
+		 * and the client sends the agent a {@code $/cancel_request}, as with the request timeout.
+		 * Default: not set, so these requests wait the request timeout. {@link Duration#ZERO} means
+		 * no limit.
+		 * @param sessionSetupTimeout how long a session setup request waits for its answer, or
+		 * {@link Duration#ZERO} for no limit
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code sessionSetupTimeout} is null or negative
+		 */
+		public AsyncSpec sessionSetupTimeout(Duration sessionSetupTimeout) {
+			this.timeouts = this.timeouts.withSessionSetupTimeout(sessionSetupTimeout);
 			return this;
 		}
 
@@ -894,11 +910,10 @@ public interface AcpClient {
 				handlers.put(AcpSchema.METHOD_ELICITATION_CREATE, rawHandler);
 			}
 
-			// Create session with request and notification handlers
-			AcpSession session = new AcpClientSession(requestTimeout, transport, handlers, notifications,
-					Function.identity(), identityCapture);
-
-			return new AcpAsyncClient(session, transport, capabilities, clientInfo, advertised, promptTimeout);
+			// The session, with the request and notification handlers, applies the request timeout
+			return new AcpAsyncClient(new AcpClientSession(timeouts.requestTimeout(), transport, handlers,
+					notifications, Function.identity(), identityCapture), transport, capabilities, clientInfo,
+					advertised, timeouts);
 		}
 
 		/**
@@ -973,7 +988,8 @@ public interface AcpClient {
 		 * {@link java.util.concurrent.TimeoutException} and the client sends the agent a
 		 * {@code $/cancel_request}; a Java agent then cancels the handler. Default: 60 seconds, as for the agent builders.
 		 * {@code session/prompt} is not bound by it, since its answer comes only at the end of the
-		 * turn; see {@code promptTimeout}.
+		 * turn; see {@code promptTimeout}. The requests that set up a session wait
+		 * {@code sessionSetupTimeout} instead when it is set.
 		 * @param requestTimeout the timeout
 		 * @return this builder
 		 * @throws IllegalArgumentException if {@code requestTimeout} is null
@@ -997,6 +1013,22 @@ public interface AcpClient {
 		 */
 		public SyncSpec promptTimeout(Duration promptTimeout) {
 			asyncSpec.promptTimeout(promptTimeout);
+			return this;
+		}
+
+		/**
+		 * Sets how long the client waits for the agent to answer a request that sets up a session:
+		 * {@code session/new}, {@code session/load}, {@code session/resume} and
+		 * {@code session/fork}, in place of the request timeout, as
+		 * {@link AsyncSpec#sessionSetupTimeout} describes. Default: not set, so these requests wait
+		 * the request timeout. {@link Duration#ZERO} means no limit.
+		 * @param sessionSetupTimeout how long a session setup request waits for its answer, or
+		 * {@link Duration#ZERO} for no limit
+		 * @return this builder
+		 * @throws IllegalArgumentException if {@code sessionSetupTimeout} is null or negative
+		 */
+		public SyncSpec sessionSetupTimeout(Duration sessionSetupTimeout) {
+			asyncSpec.sessionSetupTimeout(sessionSetupTimeout);
 			return this;
 		}
 

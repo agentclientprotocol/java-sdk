@@ -198,6 +198,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one its client reads as the application's own approval request, from crossing:
   `AcpForwarder.builder().upstreamMeta(AcpForwarder.withoutKeys("myapp/approval")).build()`. The builder also takes the
   out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
+- **`sessionSetupTimeout` on the client builders, for an agent slow to start a session.** `AcpClient.async(..)` and
+  `AcpClient.sync(..)` take `sessionSetupTimeout(Duration)`: how long `session/new`, `session/load`, `session/resume`
+  and `session/fork` wait for their answers in place of the request timeout, for an agentic CLI started through `npx`
+  for the first time, which can take minutes, while every other request keeps the short request timeout. Unset, they
+  wait the request timeout, as before; `Duration.ZERO` means no limit. The framework integrations map
+  `spring.acp.client.session-setup-timeout`, `quarkus.acp.client.session-setup-timeout` and
+  `acp.client.session-setup-timeout` onto it, through the new `AcpClientSettings.sessionSetupTimeout` (`session-setup-timeout`
+  for `AcpClientSettings.from`).
 - **`AcpTurnQueue.cancelRunning(sessionId)` stops a session's running turn and leaves its waiting turns queued**, for
   a "Stop" button: the running turn is stopped with `session/cancel`, as `QueuedTurn.cancel()` stops it, and ends with
   the agent's answer; the waiting turns then run in order. It returns whether the session had a running turn (also
@@ -206,6 +214,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking, acp-integration:** `AcpClientSettings` has a new component, `sessionSetupTimeout`, after `promptTimeout`,
+  so its canonical constructor takes one more argument. Build the settings with `AcpClientSettings.builder()`, which is
+  unchanged apart from the new `sessionSetupTimeout(..)`.
 - **Breaking against earlier 0.83.0 snapshots, acp-turn-queue and identity:** `TurnListener.turnFinished(QueuedTurn)`
   is now `turnFinished(QueuedTurn, PromptResponse, Throwable)`, called after the turn's `response()` has completed
   (before, it was called first, and the next turn started before the response completed); a listener overriding the

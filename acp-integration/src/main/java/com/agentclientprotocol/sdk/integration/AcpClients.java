@@ -98,6 +98,10 @@ public final class AcpClients {
 		if (promptTimeout != null) {
 			spec.promptTimeout(promptTimeout);
 		}
+		Duration sessionSetupTimeout = settings.sessionSetupTimeout();
+		if (sessionSetupTimeout != null) {
+			spec.sessionSetupTimeout(sessionSetupTimeout);
+		}
 		handlers.register(spec);
 		customizers.forEach(customizer -> customizer.customize(spec));
 		try {

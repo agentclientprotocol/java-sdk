@@ -46,6 +46,12 @@ public class AcpClientProperties {
 	 */
 	private @Nullable Duration promptTimeout;
 
+	/**
+	 * How long session/new, session/load, session/resume and session/fork may wait for their
+	 * answers instead of the request timeout; unset (the default) for the request timeout.
+	 */
+	private @Nullable Duration sessionSetupTimeout;
+
 	private TransportProperties transport = new TransportProperties();
 
 	private CapabilitiesProperties capabilities = new CapabilitiesProperties();
@@ -92,6 +98,28 @@ public class AcpClientProperties {
 	}
 
 	/**
+	 * Returns how long the requests that set up a session ({@code session/new},
+	 * {@code session/load}, {@code session/resume}, {@code session/fork}) may wait for their
+	 * answers instead of the request timeout ({@code spring.acp.client.session-setup-timeout}),
+	 * for an agent slow to start a session, such as a CLI started through {@code npx} for the
+	 * first time. Default: unset, so they wait the request timeout; zero means no limit. Maps to
+	 * {@code AcpClient.AsyncSpec.sessionSetupTimeout}.
+	 * @return the timeout, or {@code null} when unset
+	 */
+	public @Nullable Duration getSessionSetupTimeout() {
+		return sessionSetupTimeout;
+	}
+
+	/**
+	 * Sets {@code spring.acp.client.session-setup-timeout}; see {@link #getSessionSetupTimeout()}.
+	 * @param sessionSetupTimeout the timeout, zero for no limit, or {@code null} for the request
+	 * timeout; not negative
+	 */
+	public void setSessionSetupTimeout(@Nullable Duration sessionSetupTimeout) {
+		this.sessionSetupTimeout = sessionSetupTimeout;
+	}
+
+	/**
 	 * Returns the transport properties, {@code spring.acp.client.transport.*}.
 	 * @return the transport properties
 	 */
@@ -135,6 +163,7 @@ public class AcpClientProperties {
 		return AcpClientSettings.builder()
 			.requestTimeout(requestTimeout)
 			.promptTimeout(promptTimeout)
+			.sessionSetupTimeout(sessionSetupTimeout)
 			.transport(transport.getType())
 			.stdioCommand(transport.getStdio().getCommand())
 			.stdioArgs(transport.getStdio().getArgs())

@@ -36,6 +36,7 @@ import org.jspecify.annotations.Nullable;
  * <pre>
  * acp.client.request-timeout                    60s
  * acp.client.prompt-timeout                     none
+ * acp.client.session-setup-timeout              the request timeout
  * acp.client.transport.type                     stdio | websocket | http (else from what is set)
  * acp.client.transport.stdio.command, args, env the agent process to start
  * acp.client.transport.websocket.uri            ws://host:port/acp
@@ -64,6 +65,8 @@ public class AcpClientConfiguration {
 	private Duration requestTimeout = Duration.ofSeconds(60);
 
 	private @Nullable Duration promptTimeout;
+
+	private @Nullable Duration sessionSetupTimeout;
 
 	private Transport transport = new Transport();
 
@@ -111,6 +114,29 @@ public class AcpClientConfiguration {
 	}
 
 	/**
+	 * Returns how long the requests that set up a session ({@code session/new},
+	 * {@code session/load}, {@code session/resume}, {@code session/fork}) may wait for their
+	 * answers instead of the request timeout ({@code acp.client.session-setup-timeout}), for an
+	 * agent slow to start a session, such as a CLI started through {@code npx} for the first time.
+	 * Default: unset, so they wait the request timeout; zero means no limit. Maps to
+	 * {@code AcpClient.AsyncSpec.sessionSetupTimeout}.
+	 * @return the session setup timeout, or {@code null} for the request timeout
+	 */
+	public @Nullable Duration getSessionSetupTimeout() {
+		return sessionSetupTimeout;
+	}
+
+	/**
+	 * Sets how long the requests that set up a session may wait for their answers; unset (the
+	 * default) for the request timeout.
+	 * @param sessionSetupTimeout the timeout, zero for no limit, or {@code null} for the request
+	 * timeout; not negative
+	 */
+	public void setSessionSetupTimeout(@Nullable Duration sessionSetupTimeout) {
+		this.sessionSetupTimeout = sessionSetupTimeout;
+	}
+
+	/**
 	 * Returns the transport properties, {@code acp.client.transport.*}.
 	 * @return the transport properties
 	 */
@@ -153,6 +179,7 @@ public class AcpClientConfiguration {
 		return AcpClientSettings.builder()
 			.requestTimeout(requestTimeout)
 			.promptTimeout(promptTimeout)
+			.sessionSetupTimeout(sessionSetupTimeout)
 			.transport(transport.getType())
 			.stdioCommand(stdio.getCommand())
 			.stdioArgs(stdio.getArgs())

@@ -11,6 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.agentclientprotocol.sdk.agent.AcpAgent;
+import com.agentclientprotocol.sdk.agent.AcpAsyncAgent;
 import com.agentclientprotocol.sdk.agent.support.AcpAgentSupport;
 import com.agentclientprotocol.sdk.client.AcpAsyncClient;
 import com.agentclientprotocol.sdk.client.AcpSyncClient;
@@ -66,6 +68,33 @@ class AcpClientsTest {
 	void unsetRequestTimeoutKeepsTheSdkDefault() {
 		AcpAsyncClient async = AcpClients.async(pair.clientTransport(), AcpClientSettings.builder().build(), AcpClientHandlers.NONE, List.of());
 		new AcpClientHost(async).close(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void theSessionSetupTimeoutReachesTheClient() {
+		// session/new takes longer than the request timeout, as an agentic CLI's first start can
+		AcpAsyncAgent agent = AcpAgent.async(pair.agentTransport())
+			.initializeHandler(request -> Mono.just(AcpSchema.InitializeResponse.ok()))
+			.promptHandler((request, context) -> Mono.just(AcpSchema.PromptResponse.endTurn()))
+			.newSessionHandler(request -> Mono.delay(Duration.ofMillis(600))
+				.thenReturn(new AcpSchema.NewSessionResponse("slow")))
+			.build();
+		agent.start().block(Duration.ofSeconds(10));
+		AcpClientSettings settings = AcpClientSettings.builder()
+			.requestTimeout(Duration.ofMillis(200))
+			.sessionSetupTimeout(Duration.ofSeconds(10))
+			.build();
+		AcpSyncClient client = AcpClients.sync(AcpClients.async(pair.clientTransport(), settings,
+				AcpClientHandlers.NONE, List.of()));
+		try {
+			client.initialize();
+			assertThat(client.newSession(new AcpSchema.NewSessionRequest("/", List.of())).sessionId())
+				.isEqualTo("slow");
+		}
+		finally {
+			client.close();
+			agent.close();
+		}
 	}
 
 	@Test

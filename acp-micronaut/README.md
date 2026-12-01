@@ -328,6 +328,7 @@ that logger to `WARN` in `logback.xml` to silence it.
 |---|---|---|
 | `acp.client.request-timeout` | `60s` | |
 | `acp.client.prompt-timeout` | none | a longer prompt turn fails and is cancelled |
+| `acp.client.session-setup-timeout` | the request timeout | how long `session/new`, `session/load`, `session/resume` and `session/fork` wait instead, for an agent slow to start a session (an agentic CLI started through `npx` the first time); `0` for no limit |
 | `acp.client.transport.type` | inferred | `stdio`, `websocket` or `http`, in any case. When it is unset, the transport is the only one whose command or URI is set; with several set, it is required. `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent |
 | `acp.client.transport.stdio.command`, `.args`, `.env.*` | | the agent process; `env` keys keep their case |
 | `acp.client.transport.websocket.uri`, `.connect-timeout` | `10s` | `ws://host:port/acp` |

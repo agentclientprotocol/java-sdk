@@ -36,6 +36,7 @@ class AcpSettingsTest {
 		AcpClientSettings settings = AcpSettings.client(client(AcpTransportType.STDIO, "agent", WS, HTTP));
 		assertThat(settings.requestTimeout()).isEqualTo(Duration.ofSeconds(4));
 		assertThat(settings.promptTimeout()).isEqualTo(Duration.ofMinutes(5));
+		assertThat(settings.sessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
 		assertThat(settings.transport()).isEqualTo(AcpTransportType.STDIO);
 		assertThat(settings.stdio().command()).isEqualTo("agent");
 		assertThat(settings.stdio().args()).containsExactly("--acp");
@@ -94,6 +95,7 @@ class AcpSettingsTest {
 		AcpRuntimeConfig.Client client = mock(AcpRuntimeConfig.Client.class, Answers.RETURNS_DEEP_STUBS);
 		when(client.requestTimeout()).thenReturn(Optional.of(Duration.ofSeconds(4)));
 		when(client.promptTimeout()).thenReturn(Optional.of(Duration.ofMinutes(5)));
+		when(client.sessionSetupTimeout()).thenReturn(Optional.of(Duration.ofMinutes(15)));
 		when(client.transport()).thenReturn(new Transport(Optional.ofNullable(type),
 				new Stdio(Optional.ofNullable(command), Optional.of(List.of("--acp")), Map.of("MODE", "test")),
 				new WebSocket(Optional.ofNullable(ws)), new Http(Optional.ofNullable(http))));

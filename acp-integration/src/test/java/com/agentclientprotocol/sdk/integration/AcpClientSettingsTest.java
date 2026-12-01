@@ -22,6 +22,7 @@ class AcpClientSettingsTest {
 		AcpClientSettings settings = AcpClientSettings.builder().build();
 		assertThat(settings.requestTimeout()).isNull();
 		assertThat(settings.promptTimeout()).isNull();
+		assertThat(settings.sessionSetupTimeout()).isNull();
 		assertThat(settings.transport()).isNull();
 		assertThat(settings.stdio().command()).isNull();
 		assertThat(settings.stdio().args()).isEmpty();
@@ -38,7 +39,7 @@ class AcpClientSettingsTest {
 	@Test
 	void everyKeyBinds() {
 		AcpClientSettings settings = AcpClientSettings.from(MapSettingsSource.of("acp.client.request-timeout", "45s",
-				"acp.client.prompt-timeout", "10m", "acp.client.transport.type", "stdio",
+				"acp.client.prompt-timeout", "10m", "acp.client.session-setup-timeout", "15m", "acp.client.transport.type", "stdio",
 				"acp.client.transport.stdio.command", "my-agent", "acp.client.transport.stdio.args", "--acp, --verbose",
 				"acp.client.transport.stdio.env.AGENT_MODE", "test", "acp.client.transport.websocket.uri",
 				"ws://localhost:9/acp", "acp.client.transport.websocket.connect-timeout", "3s",
@@ -48,6 +49,7 @@ class AcpClientSettingsTest {
 				"acp.client.capabilities.boolean-config-options", "true"), "acp.client");
 		assertThat(settings.requestTimeout()).isEqualTo(Duration.ofSeconds(45));
 		assertThat(settings.promptTimeout()).isEqualTo(Duration.ofMinutes(10));
+		assertThat(settings.sessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
 		assertThat(settings.transport()).isEqualTo(AcpTransportType.STDIO);
 		assertThat(settings.stdio().command()).isEqualTo("my-agent");
 		assertThat(settings.stdio().args()).containsExactly("--acp", "--verbose");

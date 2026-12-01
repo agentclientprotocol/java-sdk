@@ -48,6 +48,7 @@ plain key/value configuration with `from(SettingsSource, prefix)`:
 |---|---|
 | `request-timeout` | SDK default |
 | `prompt-timeout` | none |
+| `session-setup-timeout` | the request timeout |
 | `transport.type` | inferred (below) |
 | `transport.stdio.command`, `args`, `env` | the agent process to start |
 | `transport.websocket.uri`, `connect-timeout` | `10s` |

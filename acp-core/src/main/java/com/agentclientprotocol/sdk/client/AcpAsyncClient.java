@@ -177,6 +177,12 @@ public class AcpAsyncClient {
 	private final @Nullable Duration promptTimeout;
 
 	/**
+	 * How long a session setup request may take: null when not set, which means the request
+	 * timeout; zero for no limit.
+	 */
+	private final @Nullable Duration sessionSetupTimeout;
+
+	/**
 	 * Creates a new AcpAsyncClient with the given session and transport. Uses default
 	 * client capabilities.
 	 * @param session the ACP session for communication
@@ -196,7 +202,7 @@ public class AcpAsyncClient {
 	 */
 	AcpAsyncClient(AcpSession session, AcpClientTransport transport,
 			AcpSchema.@Nullable ClientCapabilities clientCapabilities) {
-		this(session, transport, clientCapabilities, null, new AtomicReference<>(), null);
+		this(session, transport, clientCapabilities, null, new AtomicReference<>(), ClientTimeouts.DEFAULTS);
 	}
 
 	/**
@@ -209,12 +215,13 @@ public class AcpAsyncClient {
 	 * @param clientInfo the client info to send during initialization (may be null)
 	 * @param advertisedCapabilities set to the capabilities of each initialize request
 	 * the client sends
-	 * @param promptTimeout how long a prompt turn may take, or null for no limit
+	 * @param timeouts the prompt and session setup timeouts; the session applies the request
+	 * timeout
 	 */
 	AcpAsyncClient(AcpSession session, AcpClientTransport transport,
 			AcpSchema.@Nullable ClientCapabilities clientCapabilities, AcpSchema.@Nullable Implementation clientInfo,
 			AtomicReference<AcpSchema.@Nullable ClientCapabilities> advertisedCapabilities,
-			@Nullable Duration promptTimeout) {
+			ClientTimeouts timeouts) {
 		Assert.notNull(session, "Session must not be null");
 		Assert.notNull(transport, "Transport must not be null");
 		this.session = session;
@@ -222,7 +229,8 @@ public class AcpAsyncClient {
 		this.clientCapabilities = clientCapabilities != null ? clientCapabilities : new AcpSchema.ClientCapabilities();
 		this.clientInfo = clientInfo;
 		this.advertisedCapabilities = advertisedCapabilities;
-		this.promptTimeout = promptTimeout;
+		this.promptTimeout = timeouts.promptTimeout();
+		this.sessionSetupTimeout = timeouts.sessionSetupTimeout();
 	}
 
 	// --------------------------
@@ -378,7 +386,7 @@ public class AcpAsyncClient {
 		return afterInitialize(AcpSchema.METHOD_SESSION_NEW,
 				withMcpServers(withDirectories(AcpAsyncClient::initializedOnly, request.additionalDirectories()), request.mcpServers()),
 				() -> withAbsolutePaths(AcpSchema.METHOD_SESSION_NEW, request.cwd(), request.additionalDirectories(),
-						() -> session.sendRequest(AcpSchema.METHOD_SESSION_NEW, request, NEW_SESSION_RESPONSE_TYPE_REF)));
+						() -> sendSessionSetup(AcpSchema.METHOD_SESSION_NEW, request, NEW_SESSION_RESPONSE_TYPE_REF)));
 	}
 
 	/**
@@ -396,7 +404,7 @@ public class AcpAsyncClient {
 		return afterInitialize(AcpSchema.METHOD_SESSION_LOAD,
 				withMcpServers(withDirectories(NegotiatedCapabilities::requireLoadSession, request.additionalDirectories()), request.mcpServers()),
 				() -> withAbsolutePaths(AcpSchema.METHOD_SESSION_LOAD, request.cwd(), request.additionalDirectories(),
-						() -> session.sendRequest(AcpSchema.METHOD_SESSION_LOAD, request, LOAD_SESSION_RESPONSE_TYPE_REF)));
+						() -> sendSessionSetup(AcpSchema.METHOD_SESSION_LOAD, request, LOAD_SESSION_RESPONSE_TYPE_REF)));
 	}
 
 	/**
@@ -478,7 +486,7 @@ public class AcpAsyncClient {
 		return afterInitialize(AcpSchema.METHOD_SESSION_RESUME,
 				withMcpServers(withDirectories(NegotiatedCapabilities::requireResumeSession, request.additionalDirectories()), request.mcpServers()),
 				() -> withAbsolutePaths(AcpSchema.METHOD_SESSION_RESUME, request.cwd(), request.additionalDirectories(),
-						() -> session.sendRequest(AcpSchema.METHOD_SESSION_RESUME, request,
+						() -> sendSessionSetup(AcpSchema.METHOD_SESSION_RESUME, request,
 								RESUME_SESSION_RESPONSE_TYPE_REF)));
 	}
 
@@ -495,7 +503,7 @@ public class AcpAsyncClient {
 		return afterInitialize(AcpSchema.METHOD_SESSION_FORK,
 				withMcpServers(withDirectories(NegotiatedCapabilities::requireForkSession, request.additionalDirectories()), request.mcpServers()),
 				() -> withAbsolutePaths(AcpSchema.METHOD_SESSION_FORK, request.cwd(), request.additionalDirectories(),
-						() -> session.sendRequest(AcpSchema.METHOD_SESSION_FORK, request,
+						() -> sendSessionSetup(AcpSchema.METHOD_SESSION_FORK, request,
 								FORK_SESSION_RESPONSE_TYPE_REF)));
 	}
 
@@ -606,6 +614,18 @@ public class AcpAsyncClient {
 			}
 			return session.sendRequest(AcpSchema.METHOD_SESSION_PROMPT, request, PROMPT_RESPONSE_TYPE_REF);
 		});
+	}
+
+	/**
+	 * Sends a session setup request with the builder's {@code sessionSetupTimeout} when it is set,
+	 * else with the request timeout.
+	 */
+	private <T> Mono<T> sendSessionSetup(String method, Object request, TypeRef<T> responseType) {
+		Duration timeout = this.sessionSetupTimeout;
+		if (timeout != null && session instanceof AcpClientSession clientSession) {
+			return clientSession.sendRequest(method, request, responseType, timeout.isZero() ? null : timeout);
+		}
+		return session.sendRequest(method, request, responseType);
 	}
 
 	/**

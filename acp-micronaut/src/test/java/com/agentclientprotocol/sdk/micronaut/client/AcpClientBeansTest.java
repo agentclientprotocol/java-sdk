@@ -55,6 +55,7 @@ class AcpClientBeansTest {
 	void everySettingBinds() {
 		Map<String, Object> properties = Map.ofEntries(Map.entry("acp.client.request-timeout", "45s"),
 				Map.entry("acp.client.prompt-timeout", "10m"),
+				Map.entry("acp.client.session-setup-timeout", "15m"),
 				Map.entry("acp.client.transport.type", "stdio"),
 				Map.entry("acp.client.transport.stdio.command", "my-agent"),
 				Map.entry("acp.client.transport.stdio.args", List.of("--acp", "--verbose")),
@@ -69,6 +70,8 @@ class AcpClientBeansTest {
 			AcpClientConfiguration config = context.getBean(AcpClientConfiguration.class);
 			assertThat(config.getRequestTimeout()).isEqualTo(Duration.ofSeconds(45));
 			assertThat(config.getPromptTimeout()).isEqualTo(Duration.ofMinutes(10));
+			assertThat(config.getSessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
+			assertThat(config.toSettings().sessionSetupTimeout()).isEqualTo(Duration.ofMinutes(15));
 			assertThat(config.getTransport().getType()).isEqualTo(AcpTransportType.STDIO);
 			assertThat(config.getTransport().getStdio().getCommand()).isEqualTo("my-agent");
 			assertThat(config.getTransport().getStdio().getArgs()).containsExactly("--acp", "--verbose");

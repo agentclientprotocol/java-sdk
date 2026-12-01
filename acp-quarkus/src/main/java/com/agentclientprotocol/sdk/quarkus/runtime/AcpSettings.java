@@ -82,6 +82,7 @@ public final class AcpSettings {
 		return AcpClientSettings.builder()
 			.requestTimeout(client.requestTimeout().orElse(null))
 			.promptTimeout(client.promptTimeout().orElse(null))
+			.sessionSetupTimeout(client.sessionSetupTimeout().orElse(null))
 			.transport(transport.type().orElse(null))
 			.stdioCommand(transport.stdio().command().orElse(null))
 			.stdioArgs(transport.stdio().args().orElse(List.of()))

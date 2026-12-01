@@ -416,6 +416,7 @@ limits onto `StreamableHttpAcpAgentTransportOptions`, which documents each range
 |---|---|---|
 | `request-timeout` | `60s` (SDK) | How long the client waits for the agent to answer a request other than a prompt. `AcpClient.AsyncSpec.requestTimeout`. |
 | `prompt-timeout` | none (SDK) | How long a prompt turn may take. When it passes, `prompt` fails with a `TimeoutException` and the client sends the agent `$/cancel_request`. `0` for no limit. `AcpClient.AsyncSpec.promptTimeout`. |
+| `session-setup-timeout` | the request timeout | How long `session/new`, `session/load`, `session/resume` and `session/fork` wait for their answers instead of the request timeout, for an agent slow to start a session, such as an agentic CLI started through `npx` the first time. `0` for no limit. `AcpClient.AsyncSpec.sessionSetupTimeout`. |
 | `transport.type` | inferred | `stdio`, `websocket` or `http`, in any case; see [Transports](#client-springacpclienttransport). `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `spring.acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent. |
 | `transport.stdio.command` | | The command that starts the agent process. Selects the stdio transport. |
 | `transport.stdio.args` | none | The command's arguments, in order. |
