@@ -13,6 +13,7 @@ import org.eclipse.microprofile.context.ManagedExecutor;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -43,9 +44,10 @@ class AcpExecutorsTest {
 	void theInjectedChoiceAsksTheJdk() {
 		AcpRuntimeConfig config = mock(AcpRuntimeConfig.class);
 		when(config.handlerExecutor()).thenReturn(AcpRuntimeConfig.HandlerExecutor.VIRTUAL);
-		ExecutorService chosen = new AcpExecutors(config, instance(virtual, true), instance(managed, true))
-			.handlerExecutor();
-		assertThat(chosen).isSameAs(VirtualThreads.isSupported() ? virtual : managed);
+		// Without virtual threads the injected choice builds a ManagedExecutor, which needs Quarkus.
+		assumeTrue(VirtualThreads.isSupported());
+		ExecutorService chosen = new AcpExecutors(config, instance(virtual, true)).handlerExecutor();
+		assertThat(chosen).isSameAs(virtual);
 	}
 
 	@Test
@@ -65,7 +67,7 @@ class AcpExecutorsTest {
 			boolean jdkHasVirtualThreads) {
 		AcpRuntimeConfig config = mock(AcpRuntimeConfig.class);
 		when(config.handlerExecutor()).thenReturn(choice);
-		return new AcpExecutors(config, instance(virtual, virtualBean), instance(managed, true), jdkHasVirtualThreads);
+		return new AcpExecutors(config, instance(virtual, virtualBean), () -> managed, jdkHasVirtualThreads);
 	}
 
 	@SuppressWarnings("unchecked")

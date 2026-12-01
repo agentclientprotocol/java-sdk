@@ -216,6 +216,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thread inherited the sending thread's. It starts when the receiving side starts, ends after ten idle seconds, and
   ends with the connection. A send still returns without waiting for the receiver; it now also returns before the
   message is delivered. The security adapters still clear propagated state for each handler.
+- **Quarkus: a handler never joins its caller's JTA transaction.** The default handler executor
+  (`quarkus.acp.handler-executor=managed`) propagated every MicroProfile context of the thread that handed it the
+  message, the transaction among them. In process, a prompt sent from a `@Transactional` method ran its handler in
+  that method's transaction, and when the method did not wait for the turn its commit failed (`ARJUNA016053`). The
+  in-memory transport no longer hands messages over on the sender's thread (above), and the executor is now a
+  `ManagedExecutor` on the same worker pool that propagates every context but clears the transaction, whichever
+  thread submits to it. A handler that needs a transaction starts its own (`@Transactional`).
 - **Breaking: `ExtensionParamsResolver.isConnectionType(Class)` is removed.** The params of an extension method are the
   parameter no other resolver supplies: `ExtensionParamsResolver` asks the custom resolvers and
   `ExtensionParamsResolver.surroundings()` instead of a fixed list of types, so a framework's resolver for its own

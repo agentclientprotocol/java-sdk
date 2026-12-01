@@ -63,10 +63,11 @@ public class GreeterAgent {
 - Handlers may return Mutiny types: a `Uni` of what the handler could return directly, and from
   `@Prompt` a `Multi` of `String`, `ContentBlock` or `SessionUpdate` items, each sent as it is
   emitted, ending the turn when the stream completes. The handler's thread waits for them.
-- Handlers block, so they run off the event loop: by default on Quarkus' `ManagedExecutor` worker
-  pool, which carries the contexts MicroProfile Context Propagation propagates from the submitting
-  thread (the CDI request context, the security identity, a transaction, the OpenTelemetry
-  context); with Quarkus security, each handler runs in a request context of its own instead
+- Handlers block, so they run off the event loop: by default on a `ManagedExecutor` on Quarkus'
+  worker pool, which carries the contexts MicroProfile Context Propagation propagates from the
+  submitting thread (the CDI request context, the security identity, the OpenTelemetry context)
+  but never a transaction: a handler runs in no transaction of its caller's. With Quarkus
+  security, each handler runs in a request context of its own instead
   (see [The signed-in user reaches the agent](#the-signed-in-user-reaches-the-agent)).
   `quarkus.acp.handler-executor=virtual` opts in to Quarkus' virtual-thread executor on
   JDK 21 and later, a virtual thread per call (as `managed` before JDK 21). It propagates none of

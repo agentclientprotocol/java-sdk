@@ -80,6 +80,12 @@
             <artifactId>quarkus-rest</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- A JTA transaction around an in-process prompt (HandlerTransactionTest) -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-narayana-jta</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>com.agentclientprotocol</groupId>
             <artifactId>acp-test</artifactId>

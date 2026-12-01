@@ -54,9 +54,10 @@ public interface AcpRuntimeConfig {
 	 * The executor the agent's handler methods and the client's WebSocket and Streamable HTTP
 	 * transports run on, {@code quarkus.acp.handler-executor}:
 	 * <ul>
-	 * <li>{@code managed} (the default): Quarkus' {@code ManagedExecutor}, the worker pool, which
+	 * <li>{@code managed} (the default): a {@code ManagedExecutor} on Quarkus' worker pool, which
 	 * propagates the MicroProfile Context Propagation contexts of the submitting thread, as
-	 * Quarkus' own blocking work does.</li>
+	 * Quarkus' own blocking work does, except the transaction: a handler never joins its
+	 * caller's transaction.</li>
 	 * <li>{@code virtual}: on JDK 21 and later, Quarkus' virtual-thread executor
 	 * ({@code @VirtualThreads}), a virtual thread per handler call; before JDK 21, as
 	 * {@code managed}. It keeps the Vert.x context of the thread that submits the call, but
@@ -78,7 +79,7 @@ public interface AcpRuntimeConfig {
 		/** Quarkus' virtual-thread executor on JDK 21 and later, else as {@link #MANAGED}. */
 		VIRTUAL,
 
-		/** Quarkus' {@code ManagedExecutor}, its worker pool. */
+		/** A {@code ManagedExecutor} on Quarkus' worker pool that clears the transaction. */
 		MANAGED
 
 	}
