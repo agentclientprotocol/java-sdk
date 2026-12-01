@@ -128,6 +128,18 @@ class TurnQueueEndToEndTest {
 		return turn.response().orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).join();
 	}
 
+	/**
+	 * Waits for the agent's cancel handler to have run {@code count} times. The SDK answers the
+	 * cancelled prompt and runs the application's {@code session/cancel} handler independently, so
+	 * the turn can end before the handler has recorded the cancel.
+	 */
+	private void awaitCancels(int count) throws InterruptedException {
+		long deadline = System.nanoTime() + TIMEOUT.toNanos();
+		while (cancels.size() < count && System.nanoTime() < deadline) {
+			Thread.sleep(5);
+		}
+	}
+
 	private void awaitSeen(int count) throws InterruptedException {
 		long deadline = System.nanoTime() + TIMEOUT.toNanos();
 		while (seen.size() < count && System.nanoTime() < deadline) {
@@ -245,6 +257,7 @@ class TurnQueueEndToEndTest {
 
 		assertThat(await(running).stopReason()).isEqualTo(StopReason.CANCELLED);
 		assertThat(await(next).stopReason()).isEqualTo(StopReason.END_TURN);
+		awaitCancels(1);
 		assertThat(cancels).containsExactly("s1");
 		assertThat(seen).containsExactly("s1:bob:running", "s1:alice:next");
 		assertThat(overlaps).hasValue(0);
@@ -263,6 +276,7 @@ class TurnQueueEndToEndTest {
 		assertThat(waiting.response()).isCancelled();
 		assertThat(await(running).stopReason()).isEqualTo(StopReason.CANCELLED);
 		assertThat(seen).containsExactly("s1:bob:running");
+		awaitCancels(1);
 		assertThat(cancels).containsExactly("s1");
 		// the client is the application's, still open
 		assertThat(client.prompt(prompt("s1", ALICE, "direct")).stopReason()).isEqualTo(StopReason.END_TURN);
