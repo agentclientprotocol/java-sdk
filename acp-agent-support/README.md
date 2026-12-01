@@ -207,8 +207,9 @@ PromptResponse prompt(PromptRequest request, AcpIdentity user, SyncPromptContext
 ```
 
 A session belongs to the user who created it: a request on another user's session is answered
-`-32002` (Resource not found), and such a `session/cancel` is dropped. An application whose people
-share a conversation sets its own check with `sessionOwners(new AcpSessionOwners(check))`:
+`-32002` (Resource not found), such a `session/cancel` is dropped, and `session/list` leaves the
+session out. An application whose people share a conversation sets its own check with
+`sessionOwners(new AcpSessionOwners(check))`:
 
 ```java
 AcpSessionAccess members = (sessionId, method, owner, user) ->

@@ -331,6 +331,7 @@ public class AcpAgentSession implements AcpSession {
 			Mono<AcpSchema.JSONRPCResponse> response = InboundMessages
 				.requireResult(HandlerFailures.invoke(() -> handler.handle(InboundMessages.paramsOrEmpty(request.params()))),
 						request.method())
+				.map(result -> this.sessionGuard.visible(request.method(), result, identity))
 				.doOnNext(result -> this.sessionGuard.answered(request.method(), request.params(), result, identity))
 				.map(result -> InboundMessages.result(request, result));
 			if (AcpSchema.METHOD_SESSION_CLOSE.equals(request.method())) {

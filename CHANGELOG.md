@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AcpAuthenticationMapper` to set the issuer, and an `AcpSessionAccess` bean for session membership; the agent
   autoconfiguration applies `AcpIdentityScope` and `AcpSessionAccess` beans. `acp-integration` has the
   framework-neutral `AcpIdentityMapper` and `AcpListeners.endpoint(settings, factory, mapper)`.
+- **`session/list` lists only the sessions the caller may use.** The agent filters a `session/list` answer through the
+  `AcpSessionAccess` check (asked with method `session/list`), so the default lists a user's own sessions and those
+  without a recorded owner; the next cursor is kept, so a page may hold fewer sessions than the handler returned.
 - **The agentic CLI hop.** `AcpForwarder.forward(..)` sends the downstream prompt as the upstream turn's user (an
   in-process downstream agent sees the identity; any downstream gets the derived caller), and the person who answers
   a forwarded permission request upstream is the answerer downstream too. `AcpForwarder.create(Consumer, Audit)` takes

@@ -10,8 +10,10 @@ import org.jspecify.annotations.Nullable;
  * Decides whether a user may act on an ACP session: the check an agent runs before every
  * session-scoped request (any {@code session/} method whose params name a {@code sessionId}:
  * {@code session/prompt}, {@code session/load}, {@code session/close} and the rest) and before
- * {@code session/cancel}. The agent records the identity of the {@code session/new} (and
- * {@code session/fork}) request that created a session as its owner ({@link AcpSessionOwners}).
+ * {@code session/cancel}, and for each session of a {@code session/list} answer, which lists only
+ * the sessions it permits (asked with method {@code session/list}). The agent records the identity
+ * of the {@code session/new} (and {@code session/fork}) request that created a session as its owner
+ * ({@link AcpSessionOwners}).
  *
  * <p>A denied request is answered with JSON-RPC error {@code -32002} (Resource not found) and data
  * {@code {"sessionId": ...}}, and its handler is not called; a denied {@code session/cancel} is

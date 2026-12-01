@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.spec;
 
 import java.lang.reflect.RecordComponent;
+import java.util.List;
 import java.util.Map;
 
 import com.agentclientprotocol.sdk.identity.AcpIdentity;
@@ -14,8 +15,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Session ownership on the agent side: records who created each session and asks the
- * {@link AcpSessionOwners} check before a session-scoped message is handled. A session-scoped
+ * Session ownership on the agent side: records who created each session, asks the
+ * {@link AcpSessionOwners} check before a session-scoped message is handled, and leaves the sessions
+ * the caller may not use out of a {@code session/list} answer. A session-scoped
  * message is one of a {@code session/} method, other than {@code session/new} and
  * {@code session/list}, whose params name a {@code sessionId}.
  */
@@ -65,6 +67,25 @@ final class SessionGuard {
 		logger.warn("Refused {} on session {} for {}: the session access check denied it", method, sessionId,
 				(identity != null) ? identity.subject() : "an unauthenticated request");
 		return sessionId;
+	}
+
+	/**
+	 * Returns the answer as the caller may see it: a {@code session/list} answer holds only the
+	 * sessions the check lets {@code identity} use (asked with method {@code session/list}), so a
+	 * session the caller may not use is not listed; the next cursor stays, so a page may hold fewer
+	 * sessions than the agent listed. Any other answer is returned as it is.
+	 */
+	Object visible(String method, Object result, @Nullable AcpIdentity identity) {
+		if (!AcpSchema.METHOD_SESSION_LIST.equals(method) || !(result instanceof AcpSchema.ListSessionsResponse list)
+				|| list.sessions() == null) {
+			return result;
+		}
+		List<AcpSchema.SessionInfo> visible = list.sessions()
+			.stream()
+			.filter(session -> this.owners.permits(session.sessionId(), method, identity))
+			.toList();
+		return (visible.size() == list.sessions().size()) ? result
+				: new AcpSchema.ListSessionsResponse(visible, list.nextCursor(), list.meta());
 	}
 
 	/**

@@ -392,6 +392,58 @@ class InProcessIdentityTest {
 	}
 
 	@Test
+	void aSessionListHoldsOnlyTheSessionsTheCallerMayUse() throws Exception {
+		List<AcpSchema.SessionInfo> known = new CopyOnWriteArrayList<>();
+		known.add(new AcpSchema.SessionInfo("stored-1", "/stored"));
+		agent(AcpAgent.sync(pair.agentTransport())
+			.listSessionsHandler(request -> new AcpSchema.ListSessionsResponse(List.copyOf(known), "next", null))
+			.promptHandler((request, context) -> PromptResponse.endTurn()));
+		AcpSyncClient client = client();
+		String bobs = as(BOB, () -> client.newSession(new AcpSchema.NewSessionRequest("/work", List.of())))
+			.sessionId();
+		String carols = as(CAROL, () -> client.newSession(new AcpSchema.NewSessionRequest("/work", List.of())))
+			.sessionId();
+		known.add(new AcpSchema.SessionInfo(bobs, "/work"));
+		known.add(new AcpSchema.SessionInfo(carols, "/work"));
+
+		AcpSchema.ListSessionsResponse bobsList = as(BOB,
+				() -> client.listSessions(new AcpSchema.ListSessionsRequest(null)));
+		assertThat(bobsList.sessions()).extracting(AcpSchema.SessionInfo::sessionId).containsExactly("stored-1", bobs);
+		assertThat(bobsList.nextCursor()).isEqualTo("next");
+		assertThat(as(CAROL, () -> client.listSessions(new AcpSchema.ListSessionsRequest(null))).sessions())
+			.extracting(AcpSchema.SessionInfo::sessionId)
+			.containsExactly("stored-1", carols);
+		// Nobody signed in owns neither; a session nobody owns is everyone's.
+		assertThat(client.listSessions(new AcpSchema.ListSessionsRequest(null)).sessions())
+			.extracting(AcpSchema.SessionInfo::sessionId)
+			.containsExactly("stored-1");
+	}
+
+	@Test
+	void aMembershipCheckDecidesWhatTheListShowsToo() throws Exception {
+		List<String> asked = new CopyOnWriteArrayList<>();
+		AcpSessionAccess members = (sessionId, method, owner, identity) -> {
+			asked.add(method);
+			return owner == null || owner.equals(identity) || CAROL.equals(identity);
+		};
+		List<AcpSchema.SessionInfo> known = new CopyOnWriteArrayList<>();
+		agent(AcpAgent.sync(pair.agentTransport())
+			.sessionAccess(members)
+			.listSessionsHandler(request -> new AcpSchema.ListSessionsResponse(List.copyOf(known)))
+			.promptHandler((request, context) -> PromptResponse.endTurn()));
+		AcpSyncClient client = client();
+		String bobs = as(BOB, () -> client.newSession(new AcpSchema.NewSessionRequest("/work", List.of())))
+			.sessionId();
+		known.add(new AcpSchema.SessionInfo(bobs, "/work"));
+
+		assertThat(as(CAROL, () -> client.listSessions(new AcpSchema.ListSessionsRequest(null))).sessions())
+			.extracting(AcpSchema.SessionInfo::sessionId)
+			.containsExactly(bobs);
+		assertThat(as(ALICE, () -> client.listSessions(new AcpSchema.ListSessionsRequest(null))).sessions()).isEmpty();
+		assertThat(asked).containsOnly(AcpSchema.METHOD_SESSION_LIST);
+	}
+
+	@Test
 	void aStopSignalCancelsAsThePromptsUserFromAnyThread() throws Exception {
 		CountDownLatch promptRunning = new CountDownLatch(1);
 		agent(AcpAgent.sync(pair.agentTransport()).promptHandler((request, context) -> {
