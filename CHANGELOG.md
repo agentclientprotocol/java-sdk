@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Known issues
+
+- **Spring WebFlux on Jetty:** Jetty's connection idle timeout still closes an ACP WebSocket after 30 seconds
+  without traffic. Set `server.jetty.connection-idle-timeout` (for example `30m`), or use Reactor Netty, the
+  default for WebFlux.
+- The outbound queues of the stdio transports and the WebSocket client are still unbounded. Bounded outbound
+  queues are planned for a later release.
+- **In process without a security adapter, a handler can see another request's thread state.** The in-memory
+  transport hands a message to the agent on the thread of whichever request sent it, so an executor that copies
+  thread context (MDC, locale, a CDI request context) carries the sending request's state into the handler. With
+  Spring Security, Quarkus security or micronaut-security, each handler runs with only its own message's state (see
+  Changed). Without one, nothing clears it; no user identity is involved. Handing messages over on a thread of the
+  SDK's own is planned for a later release.
+- **Session ownership:** `AcpSessionOwners` keeps each owner in memory until `session/delete`; a session loaded but
+  never created by this agent admits any user unless the application records its owner
+  (`AcpSessionOwners.record`); in process, where one connection serves every user, `$/cancel_request` is not
+  checked against the user of the request it cancels (over HTTP a connection belongs to one user).
+
 ### Added
 
 - **The signed-in user reaches the agent's handlers, per message: `AcpIdentity`, in acp-core
@@ -159,8 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `submit(sessionId, caller, () -> request)`, which the queue calls once when the turn starts, outside its lock; a
   supplier that throws, returns null or builds a request for another session fails its turn, and the next one starts.
   `QueuedTurn.request()` is an `Optional`, empty until such a turn starts; `caller()` is the caller given to `submit`,
-  for display, while the agent sees the caller the built request carries. At most `maxWaitingTurns` (default 32) wait per session; one more is refused with
-  `TurnQueueFullException` before anything is sent. `QueuedTurn.cancel()` removes a waiting turn without sending
+  for display, while the agent sees the caller the built request carries. At most `maxWaitingTurns` (default 32) wait
+  per session; one more is refused with `TurnQueueFullException` before anything is sent. `QueuedTurn.cancel()` removes a waiting turn without sending
   anything and stops the running one with `session/cancel`; `cancelAll(sessionId)` and `close()` do the same for a
   session and for the whole queue. `waitingTurns`, `turns` and a `TurnListener` (turn started, turn finished) are
   there for chat UIs. The module depends on acp-core only and is not part of the ACP specification; the core's
