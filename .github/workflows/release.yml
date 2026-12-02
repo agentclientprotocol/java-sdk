@@ -11,8 +11,8 @@ on:
         required: false
         default: ''
         type: string
-      skip_tests:
-        description: 'Skip tests (use for hotfixes only)'
+      run_tests:
+        description: 'Run the test suite before publishing (off by default: the SHA must already have passed the local gate and CI Build and framework smoke)'
         required: false
         default: false
         type: boolean
@@ -53,13 +53,11 @@ jobs:
           fi
           echo "No SNAPSHOT dependencies found"
 
-      - name: Build and verify
-        run: |
-          if [ "${{ inputs.skip_tests }}" = "true" ]; then
-            ./mvnw clean verify -B -DskipTests
-          else
-            ./mvnw clean verify -B
-          fi
+      # Tests run before the release, not in it: the SHA has passed the local gate and CI Build (both JDKs,
+      # Lincheck at scale) and the framework smoke matrix. The deploy step below builds every module again.
+      - name: Run the test suite (only when asked)
+        if: ${{ inputs.run_tests }}
+        run: ./mvnw clean verify -B
 
       - name: Publish release to Maven Central
         run: ./mvnw deploy -B -DskipTests -Prelease

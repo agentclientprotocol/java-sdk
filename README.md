@@ -618,9 +618,11 @@ If you need a stable target, pin to an exact version.
 
 ## Releases
 
-A release candidate must have a green [framework smoke matrix](integration-testing/README.md#framework-smoke-matrix)
-(`framework-smoke.yml`: Spring Boot, Micronaut and Quarkus against the TypeScript SDK) on the
-commit being released before `release.yml` is dispatched.
+A release candidate must have a green CI Build (`ci.yml`: JDK 17 and JDK 21 with Error Prone and NullAway, and
+Lincheck at scale) and a green [framework smoke matrix](integration-testing/README.md#framework-smoke-matrix)
+(`framework-smoke.yml`: Spring Boot, Micronaut and Quarkus against the TypeScript SDK) on the commit being released
+before `release.yml` is dispatched. `release.yml` then builds and publishes that commit without running the tests
+again; its `run_tests` input runs them first when a release needs it.
 
 ### 0.83.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 
