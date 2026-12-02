@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`AcpForwarder.builder()` with `_meta` filters for each direction.** `upstreamMeta(filter)` changes the `_meta` of a
+  downstream permission request on its way up; `downstreamMeta(filter)` that of the prompt given to `forward` and of
+  the upstream permission answer on their way down. Each filter is a `UnaryOperator<Map<String, Object>>`; the caller
+  entry stays the forwarder's (a filter neither sees nor sets it), and an empty result sends no `_meta`.
+  **By default only W3C trace context (`traceparent`, `tracestate`, `baggage`, `AcpForwarder.TRACE_CONTEXT_KEYS`) goes
+  up** with a downstream permission request, beside the caller entry, so a downstream agent (often a CLI) cannot put a
+  key there that the upstream client reads as the application's own, such as an approval. `AcpForwarder.onlyKeys(..)`
+  allows more, `UnaryOperator.identity()` lets everything through, and `AcpForwarder.withoutKeys(..)` removes keys
+  (for example from what goes down: `downstreamMeta(AcpForwarder.withoutKeys("myapp/internal"))`). The builder also
+  takes the out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
+- **`sessionSetupTimeout` on the client builders, for an agent slow to start a session.** `AcpClient.async(..)` and
+  `AcpClient.sync(..)` take `sessionSetupTimeout(Duration)`: how long `session/new`, `session/load`, `session/resume`
+  and `session/fork` wait for their answers in place of the request timeout, for an agentic CLI started through `npx`
+  for the first time, which can take minutes, while every other request keeps the short request timeout. Unset, they
+  wait the request timeout, as before; `Duration.ZERO` means no limit. The framework integrations map
+  `spring.acp.client.session-setup-timeout`, `quarkus.acp.client.session-setup-timeout` and
+  `acp.client.session-setup-timeout` onto it, through the new `AcpClientSettings.sessionSetupTimeout` (`session-setup-timeout`
+  for `AcpClientSettings.from`).
+- **`AcpTurnQueue.cancelRunning(sessionId)` stops a session's running turn and leaves its waiting turns queued**, for
+  a "Stop" button: the running turn is stopped with `session/cancel`, as `QueuedTurn.cancel()` stops it, and ends with
+  the agent's answer; the waiting turns then run in order. It returns whether the session had a running turn (also
+  one already asked to stop, which is not asked again). It replaces filtering `turns(sessionId)` for `RUNNING` and
+  calling `cancel()`.
+
+### Changed
+
+- **Breaking, acp-integration:** `AcpClientSettings` has a new component, `sessionSetupTimeout`, after `promptTimeout`,
+  so its canonical constructor takes one more argument. Build the settings with `AcpClientSettings.builder()`, which is
+  unchanged apart from the new `sessionSetupTimeout(..)`.
+
+### Fixed
+
+- **`cancel` sends `session/cancel` before it answers the pending permission requests.** `AcpAsyncClient.cancel` and
+  `AcpSyncClient.cancel` (and a `prompt(request, stop)` whose signal is cancelled) answered the session's pending
+  `session/request_permission` requests `cancelled` first and sent the notification after, so an agent could resume
+  from that answer before it learned its turn was cancelled and end it `end_turn`, as a CLI behind an `AcpForwarder`
+  did. The client now hands `session/cancel` to the transport first and answers the requests once the transport has
+  taken it, so the agent receives the cancel before the answers on every transport, and a Java agent ends the turn
+  `cancelled`. The returned `Mono` completes, and the synchronous call returns, once both are done.
+
 ## [0.83.0] - 2026-12-02
 
 ### Known issues
@@ -190,35 +232,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there for chat UIs. The module depends on acp-core only and is not part of the ACP specification; the core's
   single-turn rule is unchanged. The framework integrations do not create a queue; the module README shows the bean
   an application declares in Spring Boot, Micronaut and Quarkus.
-- **`AcpForwarder.builder()` with `_meta` filters for each direction.** `upstreamMeta(filter)` changes the `_meta` of a
-  downstream permission request on its way up; `downstreamMeta(filter)` that of the prompt given to `forward` and of
-  the upstream permission answer on their way down. Each filter is a `UnaryOperator<Map<String, Object>>`; the caller
-  entry stays the forwarder's (a filter neither sees nor sets it), and an empty result sends no `_meta`.
-  **By default only W3C trace context (`traceparent`, `tracestate`, `baggage`, `AcpForwarder.TRACE_CONTEXT_KEYS`) goes
-  up** with a downstream permission request, beside the caller entry, so a downstream agent (often a CLI) cannot put a
-  key there that the upstream client reads as the application's own, such as an approval. `AcpForwarder.onlyKeys(..)`
-  allows more, `UnaryOperator.identity()` lets everything through, and `AcpForwarder.withoutKeys(..)` removes keys
-  (for example from what goes down: `downstreamMeta(AcpForwarder.withoutKeys("myapp/internal"))`). The builder also
-  takes the out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
-- **`sessionSetupTimeout` on the client builders, for an agent slow to start a session.** `AcpClient.async(..)` and
-  `AcpClient.sync(..)` take `sessionSetupTimeout(Duration)`: how long `session/new`, `session/load`, `session/resume`
-  and `session/fork` wait for their answers in place of the request timeout, for an agentic CLI started through `npx`
-  for the first time, which can take minutes, while every other request keeps the short request timeout. Unset, they
-  wait the request timeout, as before; `Duration.ZERO` means no limit. The framework integrations map
-  `spring.acp.client.session-setup-timeout`, `quarkus.acp.client.session-setup-timeout` and
-  `acp.client.session-setup-timeout` onto it, through the new `AcpClientSettings.sessionSetupTimeout` (`session-setup-timeout`
-  for `AcpClientSettings.from`).
-- **`AcpTurnQueue.cancelRunning(sessionId)` stops a session's running turn and leaves its waiting turns queued**, for
-  a "Stop" button: the running turn is stopped with `session/cancel`, as `QueuedTurn.cancel()` stops it, and ends with
-  the agent's answer; the waiting turns then run in order. It returns whether the session had a running turn (also
-  one already asked to stop, which is not asked again). It replaces filtering `turns(sessionId)` for `RUNNING` and
-  calling `cancel()`.
 
 ### Changed
 
-- **Breaking, acp-integration:** `AcpClientSettings` has a new component, `sessionSetupTimeout`, after `promptTimeout`,
-  so its canonical constructor takes one more argument. Build the settings with `AcpClientSettings.builder()`, which is
-  unchanged apart from the new `sessionSetupTimeout(..)`.
 - **Breaking against earlier 0.83.0 snapshots, acp-turn-queue and identity:** `TurnListener.turnFinished(QueuedTurn)`
   is now `turnFinished(QueuedTurn, PromptResponse, Throwable)`, called after the turn's `response()` has completed
   (before, it was called first, and the next turn started before the response completed); a listener overriding the
@@ -337,13 +353,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   begins (`ShutdownEvent`), before any bean is destroyed, and waits until Micronaut has written each stream's end
   (`HttpRequestTerminatedEvent`), at most two seconds beyond the endpoint's own close.
 - The `acp-agent-support` README gave the default request timeout as 30 seconds; it is 60.
-- **`cancel` sends `session/cancel` before it answers the pending permission requests.** `AcpAsyncClient.cancel` and
-  `AcpSyncClient.cancel` (and a `prompt(request, stop)` whose signal is cancelled) answered the session's pending
-  `session/request_permission` requests `cancelled` first and sent the notification after, so an agent could resume
-  from that answer before it learned its turn was cancelled and end it `end_turn`, as a CLI behind an `AcpForwarder`
-  did. The client now hands `session/cancel` to the transport first and answers the requests once the transport has
-  taken it, so the agent receives the cancel before the answers on every transport, and a Java agent ends the turn
-  `cancelled`. The returned `Mono` completes, and the synchronous call returns, once both are done.
 
 ## [0.82.0] - 2026-11-28
 
