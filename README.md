@@ -58,7 +58,7 @@ The interop and conformance suite is described in [`integration-testing/README.m
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-core</artifactId>
-    <version>0.82.0</version>
+    <version>0.83.0</version>
 </dependency>
 ```
 
@@ -70,13 +70,13 @@ JSON module next to it; `acp-agent-support`, `acp-test` and
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson2</artifactId>
-    <version>0.82.0</version>
+    <version>0.83.0</version>
 </dependency>
 <!-- or Jackson 3 (tools.jackson.databind), for example alongside Spring Boot 4 -->
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson3</artifactId>
-    <version>0.82.0</version>
+    <version>0.83.0</version>
 </dependency>
 ```
 
@@ -100,7 +100,7 @@ For annotation-based agent development:
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-agent-support</artifactId>
-    <version>0.82.0</version>
+    <version>0.83.0</version>
 </dependency>
 ```
 
@@ -109,11 +109,11 @@ For Streamable HTTP server support (agents accepting remote HTTP/SSE connections
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-streamable-http-jetty</artifactId>
-    <version>0.82.0</version>
+    <version>0.83.0</version>
 </dependency>
 ```
 
-For snapshot builds (unreleased features), add the snapshot repository and use `0.83.0-SNAPSHOT`:
+For snapshot builds (unreleased features), add the snapshot repository and use `0.84.0-SNAPSHOT`:
 ```xml
 <repositories>
     <repository>
@@ -622,7 +622,18 @@ A release candidate must have a green [framework smoke matrix](integration-testi
 (`framework-smoke.yml`: Spring Boot, Micronaut and Quarkus against the TypeScript SDK) on the
 commit being released before `release.yml` is dispatched.
 
-### 0.82.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+### 0.83.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+
+The signed-in user reaches agent handlers, per message, as the framework's own type: Spring Security's
+`Authentication`, Quarkus' `SecurityIdentity` and micronaut-security's `Authentication`, in process and over HTTP,
+or `AcpIdentity` in framework-free code. Sessions belong to their creator. `AcpCaller` names who sent each request in
+`_meta`, and a turn passes it on to its permission requests. In process, messages are handed over on the SDK's own
+delivery threads, so no request's thread state reaches another's handler. New: `acp-turn-queue` (prompts to a busy
+session wait their turn), `AcpForwarder` (an agent that forwards its turns to another agent, such as an agentic CLI),
+and `userResponseTimeout` (a separate timeout for requests that wait for a person). Micronaut serves ACP over HTTP on
+its own server. Some 0.82.0 behaviour changes on purpose: [CHANGELOG.md](CHANGELOG.md) marks each **Breaking** change.
+
+### 0.82.0 ([Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 
 An `@AcpAgent` runs in the application's own JVM with one property, `transport.type=in-process`, in Spring
 Boot, Micronaut and Quarkus: the integration serves the agent in process and gives the application an

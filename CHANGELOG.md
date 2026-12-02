@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-02
+
 ### Known issues
 
 - **Spring WebFlux on Jetty:** Jetty's connection idle timeout still closes an ACP WebSocket after 30 seconds
