@@ -194,10 +194,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downstream permission request on its way up; `downstreamMeta(filter)` that of the prompt given to `forward` and of
   the upstream permission answer on their way down. Each filter is a `UnaryOperator<Map<String, Object>>`; the caller
   entry stays the forwarder's (a filter neither sees nor sets it), and an empty result sends no `_meta`.
-  `AcpForwarder.withoutKeys(keys...)` is the filter that removes keys, so an application keeps its own keys, such as
-  one its client reads as the application's own approval request, from crossing:
-  `AcpForwarder.builder().upstreamMeta(AcpForwarder.withoutKeys("myapp/approval")).build()`. The builder also takes the
-  out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
+  **By default only W3C trace context (`traceparent`, `tracestate`, `baggage`, `AcpForwarder.TRACE_CONTEXT_KEYS`) goes
+  up** with a downstream permission request, beside the caller entry, so a downstream agent (often a CLI) cannot put a
+  key there that the upstream client reads as the application's own, such as an approval. `AcpForwarder.onlyKeys(..)`
+  allows more, `UnaryOperator.identity()` lets everything through, and `AcpForwarder.withoutKeys(..)` removes keys
+  (for example from what goes down: `downstreamMeta(AcpForwarder.withoutKeys("myapp/internal"))`). The builder also
+  takes the out-of-turn update handler and the `Audit` of the `create` overloads, which remain.
 - **`sessionSetupTimeout` on the client builders, for an agent slow to start a session.** `AcpClient.async(..)` and
   `AcpClient.sync(..)` take `sessionSetupTimeout(Duration)`: how long `session/new`, `session/load`, `session/resume`
   and `session/fork` wait for their answers in place of the request timeout, for an agentic CLI started through `npx`

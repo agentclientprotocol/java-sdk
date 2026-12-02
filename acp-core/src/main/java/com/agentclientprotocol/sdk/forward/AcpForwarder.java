@@ -81,11 +81,15 @@ import reactor.util.context.Context;
  * {@code _meta}. A {@code _meta} filter given to the {@link #builder() builder} changes the rest of
  * that {@code _meta} on its way.
  *
- * <p><b>Filtering {@code _meta}.</b> What one agent puts in {@code _meta} reaches the other
- * unchanged, apart from the caller entry. To keep an application's own keys from crossing, such as
- * a key the upstream client reads as the application's own request, give the forwarder a filter
- * for each direction ({@link Builder#upstreamMeta}, {@link Builder#downstreamMeta}), for example
- * {@code AcpForwarder.builder().upstreamMeta(AcpForwarder.withoutKeys("myapp/approval")).build()}.
+ * <p><b>Filtering {@code _meta}.</b> Going up, a downstream permission request carries only W3C
+ * trace context ({@link #TRACE_CONTEXT_KEYS}) and the forwarder's caller entry by default: the
+ * downstream agent, often a CLI, must not be able to put a key there that the upstream client
+ * reads as the application's own, such as an approval. Going down, the {@code _meta} of the
+ * prompt and of the upstream answer passes unchanged, apart from the caller entry. Give the
+ * forwarder a filter for either direction to change that ({@link Builder#upstreamMeta},
+ * {@link Builder#downstreamMeta}), for example
+ * {@code AcpForwarder.builder().upstreamMeta(AcpForwarder.onlyKeys("traceparent", "myapp/tool")).build()}
+ * or {@code downstreamMeta(AcpForwarder.withoutKeys("myapp/internal"))}.
  *
  * <p><b>The caller passed on.</b> {@code forward} sends the downstream prompt with the upstream
  * turn's caller added to its {@code _meta} ({@link AcpCaller#addToMeta}), unless the request
@@ -265,6 +269,28 @@ public final class AcpForwarder {
 	}
 
 	/**
+	 * The {@code _meta} keys a downstream permission request carries up by default: W3C trace
+	 * context, the only root keys the ACP specification reserves.
+	 */
+	public static final List<String> TRACE_CONTEXT_KEYS = List.of("traceparent", "tracestate", "baggage");
+
+	/**
+	 * Returns a {@code _meta} filter that keeps only the given keys, for
+	 * {@link Builder#upstreamMeta} and {@link Builder#downstreamMeta}.
+	 * @param keys the keys to keep
+	 * @return the filter
+	 */
+	public static UnaryOperator<Map<String, Object>> onlyKeys(String... keys) {
+		Assert.notNull(keys, "The keys must not be null");
+		List<String> kept = List.of(keys);
+		return meta -> {
+			Map<String, Object> result = new LinkedHashMap<>(meta);
+			result.keySet().retainAll(kept);
+			return result;
+		};
+	}
+
+	/**
 	 * Builds an {@link AcpForwarder}. Every option has the default {@link #create()} uses.
 	 */
 	public static final class Builder {
@@ -273,7 +299,7 @@ public final class AcpForwarder {
 
 		private Audit audit = Audit.NONE;
 
-		private @Nullable UnaryOperator<Map<String, Object>> upstreamMeta;
+		private UnaryOperator<Map<String, Object>> upstreamMeta = onlyKeys(TRACE_CONTEXT_KEYS.toArray(String[]::new));
 
 		private @Nullable UnaryOperator<Map<String, Object>> downstreamMeta;
 
@@ -309,7 +335,11 @@ public final class AcpForwarder {
 		 * to the upstream client. It is given the {@code _meta} without its caller entry, which
 		 * the upstream turn's caller replaces in any case, and returns what goes up; an empty map
 		 * sends none. It is called on the downstream client's handler thread; keep it quick. An
-		 * exception it throws fails the forwarding of that request. Default: unchanged.
+		 * exception it throws fails the forwarding of that request. Default: only W3C trace context
+		 * ({@link #TRACE_CONTEXT_KEYS}), so a downstream agent cannot put a key into what goes up that
+		 * the upstream client would read as the application's own; pass
+		 * {@code UnaryOperator.identity()} to let everything through, or {@link AcpForwarder#onlyKeys}
+		 * to allow more.
 		 * @param filter the filter
 		 * @return this builder
 		 * @see AcpForwarder#withoutKeys
