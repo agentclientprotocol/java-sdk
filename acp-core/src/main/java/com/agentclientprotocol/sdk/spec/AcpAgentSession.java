@@ -383,7 +383,8 @@ public class AcpAgentSession implements AcpSession {
 	/**
 	 * A prompt handler's answer, with stop reason {@code cancelled} once session/cancel was
 	 * received for the prompt: the agent must then answer cancelled (ACP v1, prompt turn,
-	 * Cancellation), also when its handler returned another stop reason. {@code _meta} is kept.
+	 * Cancellation), also when its handler returned another stop reason. Usage and {@code _meta}
+	 * are kept.
 	 */
 	private static Object cancelledIfCancelling(ActivePrompts.Turn turn, AcpSchema.JSONRPCRequest request,
 			Object result) {
@@ -391,7 +392,7 @@ public class AcpAgentSession implements AcpSession {
 				&& !AcpSchema.StopReason.CANCELLED.equals(response.stopReason())) {
 			logger.debug("Prompt {} answered {} after session/cancel; sending cancelled", request.id(),
 					response.stopReason());
-			return new AcpSchema.PromptResponse(AcpSchema.StopReason.CANCELLED, response.meta());
+			return new AcpSchema.PromptResponse(AcpSchema.StopReason.CANCELLED, response.usage(), response.meta());
 		}
 		return result;
 	}

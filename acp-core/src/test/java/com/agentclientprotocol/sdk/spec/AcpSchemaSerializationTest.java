@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.spec;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,8 @@ import com.agentclientprotocol.sdk.AcpTestFixtures;
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.agentclientprotocol.sdk.json.TypeRef;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -109,6 +112,110 @@ class AcpSchemaSerializationTest {
 		});
 
 		assertThat(deserialized.stopReason()).isEqualTo(AcpSchema.StopReason.END_TURN);
+	}
+
+	// Two turns each from goose, Codex and OpenCode in https://github.com/agentclientprotocol/java-sdk/issues/20.
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"{\"totalTokens\":6685,\"inputTokens\":6680,\"outputTokens\":5}",
+			"{\"totalTokens\":6793,\"inputTokens\":6788,\"outputTokens\":5}",
+			"{\"totalTokens\":14554,\"inputTokens\":3,\"cachedReadTokens\":0,\"cachedWriteTokens\":14546,"
+					+ "\"outputTokens\":5,\"thoughtTokens\":0}",
+			"{\"totalTokens\":14578,\"inputTokens\":3,\"cachedReadTokens\":14546,\"cachedWriteTokens\":24,"
+					+ "\"outputTokens\":5,\"thoughtTokens\":0}",
+			"{\"inputTokens\":20532,\"outputTokens\":2,\"totalTokens\":22612,\"thoughtTokens\":30,\"cachedReadTokens\":2048}",
+			"{\"inputTokens\":103,\"outputTokens\":3,\"totalTokens\":22662,\"thoughtTokens\":28,\"cachedReadTokens\":22528}" })
+	void promptResponsePreservesUsageFromAgents(String usage) throws IOException {
+		String json = """
+				{"stopReason":"end_turn","usage":%s}
+				""".formatted(usage);
+		Map<?, ?> result = jsonMapper.readValue(json, Map.class);
+		var response = jsonMapper.convertValue(result, new TypeRef<AcpSchema.PromptResponse>() {
+		});
+
+		String serialized = jsonMapper.writeValueAsString(response);
+		assertThat(jsonMapper.readValue(serialized, Map.class)).isEqualTo(result);
+		assertThat(jsonMapper.readValue(serialized, AcpSchema.PromptResponse.class)).isEqualTo(response);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "{\"stopReason\":\"end_turn\"}", "{\"stopReason\":\"end_turn\",\"usage\":null}" })
+	void promptResponseOmitsMissingOrNullUsage(String json) throws IOException {
+		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
+
+		assertThat(response).isEqualTo(AcpSchema.PromptResponse.endTurn());
+		assertThat(jsonMapper.writeValueAsString(response)).isEqualTo("{\"stopReason\":\"end_turn\"}");
+	}
+
+	@Test
+	void promptResponseRoundTripsAllUsageFieldsAndMetadata() throws IOException {
+		String json = """
+				{"stopReason":"end_turn","usage":{
+				  "totalTokens":18446744073709551615,"inputTokens":9223372036854775807,"outputTokens":5,
+				  "thoughtTokens":0,"cachedReadTokens":4294967296,"cachedWriteTokens":24,
+				  "_meta":{"provider":"example"}
+				},"_meta":{"trace":"t1"}}
+				""";
+		var usage = new AcpSchema.Usage(new BigInteger("18446744073709551615"), BigInteger.valueOf(Long.MAX_VALUE),
+				BigInteger.valueOf(5), BigInteger.ZERO, BigInteger.valueOf(4294967296L), BigInteger.valueOf(24),
+				Map.of("provider", "example"));
+		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
+
+		assertThat(response).isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, usage,
+				Map.of("trace", "t1")));
+		String serialized = jsonMapper.writeValueAsString(response);
+		assertThat(jsonMapper.readValue(serialized, Map.class)).isEqualTo(jsonMapper.readValue(json, Map.class));
+		assertThat(jsonMapper.readValue(serialized, AcpSchema.PromptResponse.class)).isEqualTo(response);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"false", "[]", "{}",
+			"{\"totalTokens\":3,\"inputTokens\":1}",
+			"{\"totalTokens\":null,\"inputTokens\":1,\"outputTokens\":2}",
+			"{\"totalTokens\":\"3\",\"inputTokens\":1,\"outputTokens\":2}",
+			"{\"totalTokens\":3,\"inputTokens\":-1,\"outputTokens\":2}",
+			"{\"totalTokens\":3,\"inputTokens\":1,\"outputTokens\":2.5}",
+			"{\"totalTokens\":18446744073709551616,\"inputTokens\":1,\"outputTokens\":2}" })
+	void invalidUsageLeavesTheRestOfThePromptResponse(String usage) throws IOException {
+		String json = """
+				{"stopReason":"end_turn","usage":%s,"_meta":{"trace":"t1"}}
+				""".formatted(usage);
+		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
+
+		assertThat(response).isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN,
+				Map.of("trace", "t1")));
+	}
+
+	@Test
+	void invalidOptionalUsageFieldsAreOmittedIndividually() throws IOException {
+		String json = """
+				{"stopReason":"end_turn","usage":{
+				  "totalTokens":6,"inputTokens":1,"outputTokens":2,"thoughtTokens":-1,
+				  "cachedReadTokens":3,"cachedWriteTokens":"0","_meta":[]
+				}}
+				""";
+		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
+
+		assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(BigInteger.valueOf(6), BigInteger.ONE,
+				BigInteger.TWO, null, BigInteger.valueOf(3), null, null));
+		assertThat(jsonMapper.writeValueAsString(response)).isEqualTo(
+				"{\"stopReason\":\"end_turn\",\"usage\":{\"totalTokens\":6,\"inputTokens\":1,\"outputTokens\":2,\"cachedReadTokens\":3}}");
+	}
+
+	@Test
+	void legacyPromptResponseConstructorsAndFactoriesLeaveUsageUnset() {
+		assertThat(new AcpSchema.PromptResponse(AcpSchema.StopReason.MAX_TOKENS))
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.MAX_TOKENS, null, null));
+		Map<String, Object> meta = Map.of("trace", "t1");
+		assertThat(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, meta))
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, null, meta));
+		assertThat(AcpSchema.PromptResponse.endTurn())
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, null, null));
+		assertThat(AcpSchema.PromptResponse.refusal())
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.REFUSAL, null, null));
+		assertThat(AcpSchema.PromptResponse.cancelled())
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.CANCELLED, null, null));
 	}
 
 	@Test
