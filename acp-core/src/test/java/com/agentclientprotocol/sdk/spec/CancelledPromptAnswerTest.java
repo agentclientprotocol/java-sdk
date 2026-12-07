@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.spec;
 
+import java.math.BigInteger;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -37,12 +38,14 @@ class CancelledPromptAnswerTest {
 
 	// ACP spec 7628b153: prompt-turn.mdx:354, "MUST respond ... with the cancelled stop reason"
 	@Test
-	void aHandlerThatAnswersEndTurnAfterSessionCancelIsAnsweredCancelledKeepingMeta() {
+	void aHandlerThatAnswersEndTurnAfterSessionCancelIsAnsweredCancelledKeepingUsageAndMeta() {
 		Map<String, Object> meta = Map.of("trace", "t-1");
+		var usage = new AcpSchema.Usage(BigInteger.TWO, BigInteger.ONE, BigInteger.ONE, null, null, null, null);
 		Sinks.Empty<Void> release = Sinks.empty();
 		CapturingAgentTransport transport = new CapturingAgentTransport();
 		new AcpAgentSession(TIMEOUT, transport, Map.of(AcpSchema.METHOD_SESSION_PROMPT,
-				params -> release.asMono().then(Mono.just(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, meta)))),
+				params -> release.asMono()
+					.then(Mono.just(new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN, usage, meta)))),
 				Map.of());
 
 		List<AcpSchema.JSONRPCMessage> answers = answers(transport, prompt("1"));
@@ -52,7 +55,7 @@ class CancelledPromptAnswerTest {
 		AcpSchema.JSONRPCResponse response = single(answers);
 		assertThat(response.error()).isNull();
 		assertThat(response.result())
-			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.CANCELLED, meta));
+			.isEqualTo(new AcpSchema.PromptResponse(AcpSchema.StopReason.CANCELLED, usage, meta));
 	}
 
 	// ACP spec 7628b153: prompt-turn.mdx:354, "MUST respond ... with the cancelled stop reason"

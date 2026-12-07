@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Clients can read per-turn token usage from `session/prompt`.** `PromptResponse.usage()` exposes the optional
+  unstable `Usage` reported for a prompt turn. The `usage_update` notification reports context window usage and
+  cumulative session cost. A custom Jackson mapper with `FAIL_ON_MISSING_CREATOR_PROPERTIES` enabled requires the
+  `usage` property to be present.
 - **`cancel` sends `session/cancel` before it answers the pending permission requests.** `AcpAsyncClient.cancel` and
   `AcpSyncClient.cancel` (and a `prompt(request, stop)` whose signal is cancelled) answered the session's pending
   `session/request_permission` requests `cancelled` first and sent the notification after, so an agent could resume

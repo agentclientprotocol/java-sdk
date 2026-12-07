@@ -5,6 +5,7 @@
 package com.agentclientprotocol.sdk.spec;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -1167,17 +1168,28 @@ public final class AcpSchema {
 	 * passes, the SDK answers that itself (see {@link PromptTimeouts}).
 	 *
 	 * @param stopReason why the turn ended
+	 * @param usage the agent's token usage for this turn, or {@code null}
 	 * @param meta the {@code _meta} map, reserved for extensions, or {@code null}
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record PromptResponse(@JsonProperty("stopReason") StopReason stopReason,
+			@UnstableAcpApi @JsonProperty("usage") @Nullable Usage usage,
 			@JsonProperty("_meta") @Nullable Map<String, Object> meta) {
 		/**
-		 * Creates a response without {@code _meta}.
+		 * Creates a response with only the stop reason.
 		 * @param stopReason why the turn ended
 		 */
 		public PromptResponse(StopReason stopReason) {
 			this(stopReason, null);
+		}
+
+		/**
+		 * Creates a response with the stop reason and optional metadata.
+		 * @param stopReason why the turn ended
+		 * @param meta the {@code _meta} map, or {@code null}
+		 */
+		public PromptResponse(StopReason stopReason, @Nullable Map<String, Object> meta) {
+			this(stopReason, null, meta);
 		}
 
 		/**
@@ -1204,6 +1216,61 @@ public final class AcpSchema {
 		 */
 		public static PromptResponse cancelled() {
 			return new PromptResponse(StopReason.CANCELLED);
+		}
+	}
+
+	/**
+	 * Token counts the agent reports for one prompt turn. Counts are unsigned 64-bit integers
+	 * carried as {@link BigInteger}. The agent defines how the reported counts relate to one
+	 * another, for example whether input tokens include cached tokens. A {@link UsageUpdate}
+	 * reports context window usage and cumulative cost during the session.
+	 *
+	 * @param totalTokens the total token count reported for the turn
+	 * @param inputTokens tokens used as input
+	 * @param outputTokens tokens generated as output
+	 * @param thoughtTokens tokens used for reasoning, or {@code null}
+	 * @param cachedReadTokens tokens read from cache, or {@code null}
+	 * @param cachedWriteTokens tokens written to cache, or {@code null}
+	 * @param meta the {@code _meta} map, reserved for extensions, or {@code null}
+	 */
+	@UnstableAcpApi
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	public record Usage(@JsonProperty("totalTokens") BigInteger totalTokens,
+			@JsonProperty("inputTokens") BigInteger inputTokens,
+			@JsonProperty("outputTokens") BigInteger outputTokens,
+			@JsonProperty("thoughtTokens") @Nullable BigInteger thoughtTokens,
+			@JsonProperty("cachedReadTokens") @Nullable BigInteger cachedReadTokens,
+			@JsonProperty("cachedWriteTokens") @Nullable BigInteger cachedWriteTokens,
+			@JsonProperty("_meta") @Nullable Map<String, Object> meta) {
+
+		// The unstable schema defaults invalid usage and its invalid optional members to null.
+		@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+		@SuppressWarnings("unchecked")
+		static @Nullable Usage read(@Nullable Object value) {
+			if (!(value instanceof Map<?, ?> fields)) {
+				return null;
+			}
+			BigInteger total = tokenCount(fields.get("totalTokens"));
+			BigInteger input = tokenCount(fields.get("inputTokens"));
+			BigInteger output = tokenCount(fields.get("outputTokens"));
+			if (total == null || input == null || output == null) {
+				return null;
+			}
+			Object meta = fields.get("_meta");
+			return new Usage(total, input, output, tokenCount(fields.get("thoughtTokens")),
+					tokenCount(fields.get("cachedReadTokens")), tokenCount(fields.get("cachedWriteTokens")),
+					meta instanceof Map<?, ?> object ? (Map<String, Object>) object : null);
+		}
+
+		private static @Nullable BigInteger tokenCount(@Nullable Object value) {
+			if (value instanceof BigInteger count) {
+				return count.signum() >= 0 && count.bitLength() <= Long.SIZE ? count : null;
+			}
+			if (value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) {
+				long count = ((Number) value).longValue();
+				return count >= 0 ? BigInteger.valueOf(count) : null;
+			}
+			return null;
 		}
 	}
 
