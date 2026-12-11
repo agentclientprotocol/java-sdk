@@ -58,7 +58,7 @@ The interop and conformance suite is described in [`integration-testing/README.m
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-core</artifactId>
-    <version>0.83.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -70,13 +70,13 @@ JSON module next to it; `acp-agent-support`, `acp-test` and
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson2</artifactId>
-    <version>0.83.0</version>
+    <version>0.84.0</version>
 </dependency>
 <!-- or Jackson 3 (tools.jackson.databind), for example alongside Spring Boot 4 -->
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson3</artifactId>
-    <version>0.83.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -100,7 +100,7 @@ For annotation-based agent development:
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-agent-support</artifactId>
-    <version>0.83.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -109,11 +109,11 @@ For Streamable HTTP server support (agents accepting remote HTTP/SSE connections
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-streamable-http-jetty</artifactId>
-    <version>0.83.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
-For snapshot builds (unreleased features), add the snapshot repository and use `0.84.0-SNAPSHOT`:
+For snapshot builds (unreleased features), add the snapshot repository and use `0.85.0-SNAPSHOT`:
 ```xml
 <repositories>
     <repository>
@@ -624,7 +624,16 @@ Lincheck at scale) and a green [framework smoke matrix](integration-testing/READ
 before `release.yml` is dispatched. `release.yml` then builds and publishes that commit without running the tests
 again; its `run_tests` input runs them first when a release needs it.
 
-### 0.83.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+### 0.84.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+
+`cancel` now sends `session/cancel` before it answers the session's pending permission requests, so an agent learns
+its turn was cancelled before it can resume from those answers, on every transport. `AcpTurnQueue.cancelRunning`
+stops a session's running turn and keeps its waiting turns queued, for a "Stop" button. `AcpForwarder.builder()` adds
+`_meta` filters for each direction, and by default only W3C trace context goes up with a downstream permission request.
+The client builders take `sessionSetupTimeout` for an agent that is slow to start a session. One change is
+**Breaking**: `AcpClientSettings` has a new `sessionSetupTimeout` component (see [CHANGELOG.md](CHANGELOG.md)).
+
+### 0.83.0 ([Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 
 The signed-in user reaches agent handlers, per message, as the framework's own type: Spring Security's
 `Authentication`, Quarkus' `SecurityIdentity` and micronaut-security's `Authentication`, in process and over HTTP,
