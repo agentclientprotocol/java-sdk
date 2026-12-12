@@ -4,6 +4,7 @@
 
 package com.agentclientprotocol.sdk.client;
 
+import java.math.BigInteger;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -209,8 +210,9 @@ class AcpAsyncClientTest {
 				List.of(new AcpSchema.TextContent("Fix the bug")));
 
 		StepVerifier.create(client.prompt(promptRequest)).consumeNextWith(response -> {
-			assertThat(response).isNotNull();
-			assertThat(response.stopReason()).isNotNull();
+			assertThat(response.stopReason()).isEqualTo(AcpSchema.StopReason.END_TURN);
+			assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(BigInteger.valueOf(6685),
+					BigInteger.valueOf(6680), BigInteger.valueOf(5), null, null, null, null));
 		}).verifyComplete();
 
 		client.close();
@@ -402,7 +404,9 @@ class AcpAsyncClientTest {
 		return answeringInitialize((t, msg) -> {
 			if (msg instanceof AcpSchema.JSONRPCRequest request) {
 				if (AcpSchema.METHOD_SESSION_PROMPT.equals(request.method())) {
-					AcpSchema.PromptResponse promptResponse = new AcpSchema.PromptResponse(AcpSchema.StopReason.END_TURN);
+					// Result of the first goose turn in https://github.com/agentclientprotocol/java-sdk/issues/20.
+					Map<String, Object> promptResponse = Map.of("stopReason", "end_turn", "usage",
+							Map.of("totalTokens", 6685, "inputTokens", 6680, "outputTokens", 5));
 					t.simulateIncomingMessage(
 							new AcpSchema.JSONRPCResponse(AcpSchema.JSONRPC_VERSION, request.id(), promptResponse, null));
 				}
