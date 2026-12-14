@@ -3,7 +3,7 @@
 A Quarkus extension for the ACP Java SDK. Annotate one class with `@AcpAgent` and Quarkus serves it
 over stdio, or over Streamable HTTP and WebSocket on the application's own HTTP server. Inject
 `AcpSyncClient` or `AcpAsyncClient` to talk to an agent configured in `application.properties`.
-JVM mode; native images are not supported in 0.80.0.
+JVM mode; native images are not supported yet.
 
 ## Installation
 

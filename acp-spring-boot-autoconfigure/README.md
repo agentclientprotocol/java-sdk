@@ -349,11 +349,11 @@ completion per WebSocket frame, so the route sends a frame only when the server 
 a client that stops reading fills the endpoint's bounded send queue, and the socket closes with
 1011, as on every host.
 
-**Known issue in 0.80.0: WebFlux on Jetty.** Jetty's connection idle timeout, 30 seconds by
+**Known issue: WebFlux on Jetty.** Jetty's connection idle timeout, 30 seconds by
 default, closes an ACP WebSocket after 30 seconds without traffic, well before
 `spring.acp.agent.transport.http.web-socket-idle-timeout`. Set
 `server.jetty.connection-idle-timeout` (for example `30m`), or use Reactor Netty, the default
-server for WebFlux. A fix is planned for 0.80.1.
+server for WebFlux.
 
 ### Client: `spring.acp.client.transport.*`
 

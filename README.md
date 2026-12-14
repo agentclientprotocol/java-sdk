@@ -113,6 +113,32 @@ For Streamable HTTP server support (agents accepting remote HTTP/SSE connections
 </dependency>
 ```
 
+To serve an `@AcpAgent` from a framework, or inject an ACP client, use its integration instead
+(each README has the full setup, with every property):
+```xml
+<!-- Spring Boot 4.1 -->
+<dependency>
+    <groupId>com.agentclientprotocol</groupId>
+    <artifactId>acp-spring-boot-starter</artifactId>
+    <version>0.84.0</version>
+</dependency>
+<!-- Quarkus 3.40 -->
+<dependency>
+    <groupId>com.agentclientprotocol</groupId>
+    <artifactId>acp-quarkus</artifactId>
+    <version>0.84.0</version>
+</dependency>
+<!-- Micronaut 4, with acp-micronaut-processor on the annotation processor path -->
+<dependency>
+    <groupId>com.agentclientprotocol</groupId>
+    <artifactId>acp-micronaut</artifactId>
+    <version>0.84.0</version>
+</dependency>
+```
+Guides: [Spring Boot](acp-spring-boot-autoconfigure/README.md), [Quarkus](acp-quarkus/README.md),
+[Micronaut](acp-micronaut/README.md). The module READMEs write the version as `${acp.version}`; every
+module is released together, so use the same version for all of them.
+
 For snapshot builds (unreleased features), add the snapshot repository and use `0.85.0-SNAPSHOT`:
 ```xml
 <repositories>
@@ -203,7 +229,7 @@ auth methods, prompt content and MCP transports. No `@Initialize` method is need
 
 ### 3. Hello World Agent (Sync)
 
-The builder API with blocking handlers and plain return values ([tutorial](https://github.com/markpollack/acp-java-tutorial/tree/main/module-13-agent-handlers)):
+The builder API with blocking handlers and plain return values:
 
 ```java
 import com.agentclientprotocol.sdk.agent.*;
@@ -594,7 +620,7 @@ MockAcpClient mockClient = MockAcpClient.builder(pair.clientTransport())
 
 ## Tutorial
 
-For a hands-on, progressive introduction to the SDK, see the **[ACP Java Tutorial](https://github.com/markpollack/acp-java-tutorial)** -- 30 modules covering client basics, agent development, streaming, testing, and IDE integration.
+For a hands-on, progressive introduction to the SDK, see the **[ACP Java Tutorial](https://github.com/markpollack/acp-java-tutorial)** -- client basics, agent development, streaming, testing, IDE integration, and Spring Boot, Quarkus and Micronaut agents served in process.
 
 ## ACP Ecosystem
 

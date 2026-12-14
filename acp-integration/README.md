@@ -139,6 +139,5 @@ carry sensitive data: set that logger to `WARN` or `OFF`, or register a handler 
 ## Not here
 
 The Mutiny `Uni` and `Multi` return types stay in `acp-quarkus`; the `CompletionStage` and
-`Publisher` ones are in `acp-agent-support`. Planned after 0.80.0: a container-neutral WebSocket
-connection API, so Vert.x, Netty and other servers route WebSocket upgrades to the SDK without
-Jetty, and a Jetty-free `acp-streamable-http-servlet` module.
+`Publisher` ones are in `acp-agent-support`. The Jetty-free servlet endpoint, with WebSocket
+upgrades through Jakarta WebSocket, is `acp-http-servlet`.

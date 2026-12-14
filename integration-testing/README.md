@@ -440,7 +440,7 @@ language too, run on the same host at the same time.
   everything the suite resolves or installs: the SDK install, every program build (`${MVNW}` is
   `scripts/mvnw.sh`, the checkout's `./mvnw` with `-Dmaven.repo.local=$IT_M2_REPO`) and JBang
   (`JBANG_REPO` is set to it). Unset, it is `integration-testing/.cache/m2` (per checkout,
-  git-ignored), so concurrent checkouts never see each other's `0.19.0-SNAPSHOT`; with `CI=true`
+  git-ignored), so concurrent checkouts never see each other's SDK snapshot; with `CI=true`
   it is `~/.m2/repository`, which the CI cache keeps. A cold per-checkout repository downloads
   the SDK's third-party dependencies once (a few minutes); copying another checkout's
   `.cache/m2` warms it, since the SNAPSHOT is reinstalled by every run. Never call `./mvnw` or

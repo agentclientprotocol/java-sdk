@@ -25,7 +25,7 @@ Core implementation of the Agent Client Protocol for Java. Provides client and a
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-core</artifactId>
-    <version>0.9.0</version>
+    <version>${acp.version}</version>
 </dependency>
 ```
 
