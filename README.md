@@ -748,7 +748,7 @@ Also: `additionalDirectories` workspace roots on session requests; per-chunk `me
 
 New stable methods: `session/list`, `session/close`, `session/resume` ([tutorial](https://github.com/markpollack/acp-java-tutorial/tree/main/module-20-session-management))
 
-New unstable methods (marked `@UnstableAcpApi`): `elicitation/create`, `elicitation/complete` ([tutorial](https://github.com/markpollack/acp-java-tutorial/tree/main/module-31-elicitation)), `session/fork`, `session/set_config_option`
+New unstable methods (marked `@UnstableAcpApi`): `elicitation/create`, `elicitation/complete` ([tutorial](https://github.com/markpollack/acp-java-tutorial/tree/main/module-31-elicitation)), `session/fork`, `session/set_config_option` (elicitation is stable since 0.80.0)
 
 New `@UnstableAcpApi` annotation for protocol stability signaling (CLASS retention, aligns with JDK `@PreviewFeature`)
 
