@@ -1,8 +1,15 @@
 # ACP Java SDK Agent Instructions
 
 This public repository owns code, tests, Maven builds, releases, shipped contracts, and public
-documentation. Private planning and control state are authoritative in
-`/home/mark/projects/acp-java-steward`; read its `BINDING.md` before planning or executing work.
+documentation.
+
+**Contributors:** open an ordinary pull request from your fork against `main`. Everything below
+that applies to code (the build, the wire-format and concurrency rules) applies to you; the
+maintainers' note below does not.
+
+**Maintainers' agents only:** private planning and control state are authoritative in the
+maintainers' private steward, `acp-java-steward`; on a maintainer's machine, read its `BINDING.md`
+before planning or executing work.
 
 This repository belongs to the `agentclientprotocol` organization and is maintained, not owned,
 from that steward. Repository settings, secrets, branch protection and organization membership are
