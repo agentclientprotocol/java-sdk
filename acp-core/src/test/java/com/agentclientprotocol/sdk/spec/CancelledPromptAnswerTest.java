@@ -4,7 +4,6 @@
 
 package com.agentclientprotocol.sdk.spec;
 
-import java.math.BigInteger;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +39,7 @@ class CancelledPromptAnswerTest {
 	@Test
 	void aHandlerThatAnswersEndTurnAfterSessionCancelIsAnsweredCancelledKeepingUsageAndMeta() {
 		Map<String, Object> meta = Map.of("trace", "t-1");
-		var usage = new AcpSchema.Usage(BigInteger.TWO, BigInteger.ONE, BigInteger.ONE, null, null, null, null);
+		var usage = new AcpSchema.Usage(2, 1, 1);
 		Sinks.Empty<Void> release = Sinks.empty();
 		CapturingAgentTransport transport = new CapturingAgentTransport();
 		new AcpAgentSession(TIMEOUT, transport, Map.of(AcpSchema.METHOD_SESSION_PROMPT,

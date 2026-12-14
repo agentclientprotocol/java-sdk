@@ -5,7 +5,6 @@
 package com.agentclientprotocol.sdk.spec;
 
 import java.io.IOException;
-import java.math.BigInteger;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -1220,10 +1219,17 @@ public final class AcpSchema {
 	}
 
 	/**
-	 * Token counts the agent reports for one prompt turn. Counts are unsigned 64-bit integers
-	 * carried as {@link BigInteger}. The agent defines how the reported counts relate to one
-	 * another, for example whether input tokens include cached tokens. A {@link UsageUpdate}
-	 * reports context window usage and cumulative cost during the session.
+	 * Token counts the agent reports for one prompt turn (UNSTABLE). The agent defines how the
+	 * counts relate to one another, for example whether {@code inputTokens} includes cached
+	 * tokens; agents differ here. A {@link UsageUpdate} reports context window use and the
+	 * session's cumulative cost instead.
+	 *
+	 * <p>
+	 * The protocol's counts are unsigned 64-bit integers; this record holds them as {@code long},
+	 * like {@link UsageUpdate}. When reading, a usage whose required count is missing, negative,
+	 * fractional or above {@link Long#MAX_VALUE} is dropped (the response's {@code usage} is
+	 * {@code null}), and an optional count or {@code _meta} that is invalid is dropped on its own,
+	 * as the unstable schema asks.
 	 *
 	 * @param totalTokens the total token count reported for the turn
 	 * @param inputTokens tokens used as input
@@ -1235,13 +1241,21 @@ public final class AcpSchema {
 	 */
 	@UnstableAcpApi
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	public record Usage(@JsonProperty("totalTokens") BigInteger totalTokens,
-			@JsonProperty("inputTokens") BigInteger inputTokens,
-			@JsonProperty("outputTokens") BigInteger outputTokens,
-			@JsonProperty("thoughtTokens") @Nullable BigInteger thoughtTokens,
-			@JsonProperty("cachedReadTokens") @Nullable BigInteger cachedReadTokens,
-			@JsonProperty("cachedWriteTokens") @Nullable BigInteger cachedWriteTokens,
+	public record Usage(@JsonProperty("totalTokens") long totalTokens, @JsonProperty("inputTokens") long inputTokens,
+			@JsonProperty("outputTokens") long outputTokens, @JsonProperty("thoughtTokens") @Nullable Long thoughtTokens,
+			@JsonProperty("cachedReadTokens") @Nullable Long cachedReadTokens,
+			@JsonProperty("cachedWriteTokens") @Nullable Long cachedWriteTokens,
 			@JsonProperty("_meta") @Nullable Map<String, Object> meta) {
+
+		/**
+		 * Creates a usage with the three required counts only.
+		 * @param totalTokens the total token count reported for the turn
+		 * @param inputTokens tokens used as input
+		 * @param outputTokens tokens generated as output
+		 */
+		public Usage(long totalTokens, long inputTokens, long outputTokens) {
+			this(totalTokens, inputTokens, outputTokens, null, null, null, null);
+		}
 
 		// The unstable schema defaults invalid usage and its invalid optional members to null.
 		@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -1250,9 +1264,9 @@ public final class AcpSchema {
 			if (!(value instanceof Map<?, ?> fields)) {
 				return null;
 			}
-			BigInteger total = tokenCount(fields.get("totalTokens"));
-			BigInteger input = tokenCount(fields.get("inputTokens"));
-			BigInteger output = tokenCount(fields.get("outputTokens"));
+			Long total = tokenCount(fields.get("totalTokens"));
+			Long input = tokenCount(fields.get("inputTokens"));
+			Long output = tokenCount(fields.get("outputTokens"));
 			if (total == null || input == null || output == null) {
 				return null;
 			}
@@ -1262,13 +1276,10 @@ public final class AcpSchema {
 					meta instanceof Map<?, ?> object ? (Map<String, Object>) object : null);
 		}
 
-		private static @Nullable BigInteger tokenCount(@Nullable Object value) {
-			if (value instanceof BigInteger count) {
-				return count.signum() >= 0 && count.bitLength() <= Long.SIZE ? count : null;
-			}
+		private static @Nullable Long tokenCount(@Nullable Object value) {
 			if (value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) {
 				long count = ((Number) value).longValue();
-				return count >= 0 ? BigInteger.valueOf(count) : null;
+				return count >= 0 ? count : null;
 			}
 			return null;
 		}

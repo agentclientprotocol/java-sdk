@@ -5,7 +5,6 @@
 package com.agentclientprotocol.sdk.spec;
 
 import java.io.IOException;
-import java.math.BigInteger;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -151,13 +150,12 @@ class AcpSchemaSerializationTest {
 	void promptResponseRoundTripsAllUsageFieldsAndMetadata() throws IOException {
 		String json = """
 				{"stopReason":"end_turn","usage":{
-				  "totalTokens":18446744073709551615,"inputTokens":9223372036854775807,"outputTokens":5,
+				  "totalTokens":9223372036854775807,"inputTokens":9223372036854775000,"outputTokens":5,
 				  "thoughtTokens":0,"cachedReadTokens":4294967296,"cachedWriteTokens":24,
 				  "_meta":{"provider":"example"}
 				},"_meta":{"trace":"t1"}}
 				""";
-		var usage = new AcpSchema.Usage(new BigInteger("18446744073709551615"), BigInteger.valueOf(Long.MAX_VALUE),
-				BigInteger.valueOf(5), BigInteger.ZERO, BigInteger.valueOf(4294967296L), BigInteger.valueOf(24),
+		var usage = new AcpSchema.Usage(Long.MAX_VALUE, 9223372036854775000L, 5, 0L, 4294967296L, 24L,
 				Map.of("provider", "example"));
 		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
 
@@ -176,6 +174,7 @@ class AcpSchemaSerializationTest {
 			"{\"totalTokens\":\"3\",\"inputTokens\":1,\"outputTokens\":2}",
 			"{\"totalTokens\":3,\"inputTokens\":-1,\"outputTokens\":2}",
 			"{\"totalTokens\":3,\"inputTokens\":1,\"outputTokens\":2.5}",
+			"{\"totalTokens\":9223372036854775808,\"inputTokens\":1,\"outputTokens\":2}",
 			"{\"totalTokens\":18446744073709551616,\"inputTokens\":1,\"outputTokens\":2}" })
 	void invalidUsageLeavesTheRestOfThePromptResponse(String usage) throws IOException {
 		String json = """
@@ -197,8 +196,7 @@ class AcpSchemaSerializationTest {
 				""";
 		var response = jsonMapper.readValue(json, AcpSchema.PromptResponse.class);
 
-		assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(BigInteger.valueOf(6), BigInteger.ONE,
-				BigInteger.TWO, null, BigInteger.valueOf(3), null, null));
+		assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(6, 1, 2, null, 3L, null, null));
 		assertThat(jsonMapper.writeValueAsString(response)).isEqualTo(
 				"{\"stopReason\":\"end_turn\",\"usage\":{\"totalTokens\":6,\"inputTokens\":1,\"outputTokens\":2,\"cachedReadTokens\":3}}");
 	}

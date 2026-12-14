@@ -4,7 +4,6 @@
 
 package com.agentclientprotocol.sdk.client;
 
-import java.math.BigInteger;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -211,8 +210,7 @@ class AcpAsyncClientTest {
 
 		StepVerifier.create(client.prompt(promptRequest)).consumeNextWith(response -> {
 			assertThat(response.stopReason()).isEqualTo(AcpSchema.StopReason.END_TURN);
-			assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(BigInteger.valueOf(6685),
-					BigInteger.valueOf(6680), BigInteger.valueOf(5), null, null, null, null));
+			assertThat(response.usage()).isEqualTo(new AcpSchema.Usage(6685, 6680, 5));
 		}).verifyComplete();
 
 		client.close();

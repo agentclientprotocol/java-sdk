@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Per-turn token usage on `session/prompt` answers (unstable).** `PromptResponse.usage()` returns the `Usage` an
+  agent reports for the turn (`totalTokens`, `inputTokens`, `outputTokens`, and optionally `thoughtTokens`,
+  `cachedReadTokens`, `cachedWriteTokens` and `_meta`); it was dropped before, although goose, Codex and OpenCode send
+  it ([#20](https://github.com/agentclientprotocol/java-sdk/issues/20)). Counts are `long`, like `UsageUpdate`'s. An
+  invalid usage reads as `null` and an invalid optional count is dropped on its own, as the unstable schema asks. A
+  cancelled turn keeps the agent's usage. Contributed by @wufei-png
+  ([#21](https://github.com/agentclientprotocol/java-sdk/pull/21)).
+
+### Changed
+
+- **Breaking, acp-core:** `PromptResponse` has a new component, `usage`, between `stopReason` and `meta`. The
+  `PromptResponse(stopReason)` and `PromptResponse(stopReason, meta)` constructors and the factories are unchanged; code
+  that deconstructs the record, or a custom Jackson mapper with `FAIL_ON_MISSING_CREATOR_PROPERTIES` enabled, sees the
+  new component.
+
 ## [0.84.0] - 2026-12-12
 
 ### Added
@@ -43,10 +60,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Clients can read per-turn token usage from `session/prompt`.** `PromptResponse.usage()` exposes the optional
-  unstable `Usage` reported for a prompt turn. The `usage_update` notification reports context window usage and
-  cumulative session cost. A custom Jackson mapper with `FAIL_ON_MISSING_CREATOR_PROPERTIES` enabled requires the
-  `usage` property to be present.
 - **`cancel` sends `session/cancel` before it answers the pending permission requests.** `AcpAsyncClient.cancel` and
   `AcpSyncClient.cancel` (and a `prompt(request, stop)` whose signal is cancelled) answered the session's pending
   `session/request_permission` requests `cancelled` first and sent the notification after, so an agent could resume
