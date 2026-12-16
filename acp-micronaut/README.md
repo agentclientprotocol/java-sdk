@@ -332,7 +332,9 @@ that logger to `WARN` in `logback.xml` to silence it.
 | `acp.client.transport.type` | inferred | `stdio`, `websocket` or `http`, in any case. When it is unset, the transport is the only one whose command or URI is set; with several set, it is required. `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent |
 | `acp.client.transport.stdio.command`, `.args`, `.env.*` | | the agent process; `env` keys keep their case |
 | `acp.client.transport.websocket.uri`, `.connect-timeout` | `10s` | `ws://host:port/acp` |
+| `acp.client.transport.websocket.headers.*` | | headers sent with the handshake, such as an API key; keys keep their case |
 | `acp.client.transport.http.uri` | | `http://host:port/acp` |
+| `acp.client.transport.http.headers.*` | | headers sent on every request, such as an API key; keys keep their case |
 | `acp.client.capabilities.read-text-file`, `write-text-file`, `terminal`, `elicitation-form`, `elicitation-url`, `boolean-config-options` | `false` | advertise one only together with its handler, registered in a customizer |
 
 ## Dependencies

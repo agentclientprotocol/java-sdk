@@ -11,10 +11,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.client.transport.StreamableHttpRequests.HttpClientBundle;
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
@@ -68,13 +70,18 @@ import reactor.core.publisher.Sinks;
  * own. Pass an {@link HttpClient} of your own for TLS, proxy or cookie settings.
  *
  * <p>An endpoint that requires authentication, such as one that expects an API key or a
- * bearer token in a header, gets it through {@link #requestCustomizer}, which every request
- * the transport sends passes through:
+ * bearer token in a header, gets it through {@link #header(String, String)}. Every request the
+ * transport sends carries it; a supplier is read for each request, so a token that expires is
+ * sent fresh:
  *
  * <pre>{@code
  * var transport = new StreamableHttpAcpClientTransport(URI.create("https://agents.example.com/acp"))
- *     .requestCustomizer(builder -> builder.header("Authorization", "Bearer " + tokens.current()));
+ *     .header("X-Secret-Key", secretKey)
+ *     .header("Authorization", () -> "Bearer " + tokens.current());
  * }</pre>
+ *
+ * <p>For anything else about a request, such as a per-request timeout, use
+ * {@link #requestCustomizer}.
  *
  * <p>{@link #closeGracefully()} closes the streams and sends {@code DELETE} for the connection,
  * waiting at most five seconds for the answer; {@link #close()} does the same and blocks for up
@@ -221,13 +228,60 @@ public class StreamableHttpAcpClientTransport implements AcpClientTransport {
 	}
 
 	/**
-	 * Customizes every HTTP request the transport sends, typically to add the headers the
-	 * endpoint requires: an {@code Authorization} header, an API key, a tenant. The JDK's
-	 * {@link HttpClient} has no default headers, so this is the only way to send one. It is
-	 * applied to each request as it is built, the cleartext probe, {@code initialize}, every
-	 * POST, every SSE stream (re)opened and the closing {@code DELETE}, so a header whose
-	 * value changes, such as a token that expires, is read again for each one. It runs on the
-	 * thread that sends the request; keep it quick, and refresh a token elsewhere.
+	 * Sends a header with a fixed value on every request: an API key, a tenant, a static
+	 * {@code Authorization}. Setting a name again replaces its value; names are
+	 * case-insensitive. Call it before the first message is sent.
+	 * @param name the header name
+	 * @param value the header value
+	 * @return this transport
+	 * @throws IllegalArgumentException if the name or value is null or not valid in a header,
+	 * if the transport sets the header itself (Content-Type, Accept, Acp-Connection-Id,
+	 * Acp-Session-Id), or if the JDK refuses to send it, such as {@code Host} or
+	 * {@code Connection}
+	 */
+	public StreamableHttpAcpClientTransport header(String name, String value) {
+		this.requests.headers().put(name, value);
+		return this;
+	}
+
+	/**
+	 * Sends a header whose value {@code value} supplies for each request, such as a bearer token
+	 * that expires: the cleartext probe, {@code initialize}, every POST, every SSE stream
+	 * (re)opened and the closing {@code DELETE} each read it again. It runs on the thread that
+	 * sends the request; keep it quick, and refresh the token elsewhere. A supplier that throws
+	 * or returns null fails that request's Mono. Setting a name again replaces its value. Call
+	 * it before the first message is sent.
+	 * @param name the header name
+	 * @param value supplies the header's value for each request
+	 * @return this transport
+	 * @throws IllegalArgumentException if the name is null or not a valid header name, the
+	 * transport or the JDK owns it, as for {@link #header(String, String)}, or {@code value} is
+	 * null
+	 */
+	public StreamableHttpAcpClientTransport header(String name, Supplier<String> value) {
+		this.requests.headers().put(name, value);
+		return this;
+	}
+
+	/**
+	 * Sends each of {@code headers} on every request, as {@link #header(String, String)} does
+	 * for one.
+	 * @param headers header values by name
+	 * @return this transport
+	 * @throws IllegalArgumentException if {@code headers} is null, or as
+	 * {@link #header(String, String)} does for any of them
+	 */
+	public StreamableHttpAcpClientTransport headers(Map<String, String> headers) {
+		this.requests.headers().putAll(headers);
+		return this;
+	}
+
+	/**
+	 * Customizes every HTTP request the transport sends, for what {@link #header} does not
+	 * cover, such as a per-request timeout. It is applied to each request as it is built (the
+	 * cleartext probe, {@code initialize}, every POST, every SSE stream (re)opened and the
+	 * closing {@code DELETE}), after the {@link #header} values, which it may replace. It runs
+	 * on the thread that sends the request; keep it quick.
 	 *
 	 * <p>The transport owns the method, the body, the URI and its own headers (Content-Type,
 	 * Accept, Acp-Connection-Id, Acp-Session-Id): values the customizer sets for any of them

@@ -170,7 +170,9 @@ public class AcpClientProperties {
 			.stdioEnv(transport.getStdio().getEnv())
 			.websocketUri(transport.getWebsocket().getUri())
 			.websocketConnectTimeout(transport.getWebsocket().getConnectTimeout())
+			.websocketHeaders(transport.getWebsocket().getHeaders())
 			.httpUri(transport.getHttp().getUri())
+			.httpHeaders(transport.getHttp().getHeaders())
 			.capabilities(new AcpClientSettings.Capabilities(caps.isReadTextFile(), caps.isWriteTextFile(),
 					caps.isTerminal(), caps.isElicitationForm(), caps.isElicitationUrl(),
 					caps.isBooleanConfigOptions()))
@@ -282,6 +284,11 @@ public class AcpClientProperties {
 		private @Nullable URI uri;
 
 		/**
+		 * Headers sent on every request, by name, such as an API key. Default none.
+		 */
+		private Map<String, String> headers = new LinkedHashMap<>();
+
+		/**
 		 * Returns the agent's endpoint ({@code spring.acp.client.transport.http.uri}), such as
 		 * {@code http://localhost:8080/acp}. Setting it selects the Streamable HTTP transport,
 		 * {@link com.agentclientprotocol.sdk.client.transport.StreamableHttpAcpClientTransport}. No
@@ -298,6 +305,28 @@ public class AcpClientProperties {
 		 */
 		public void setUri(@Nullable URI uri) {
 			this.uri = uri;
+		}
+
+		/**
+		 * Returns the headers sent on every request to the agent
+		 * ({@code spring.acp.client.transport.http.headers.*}), such as
+		 * {@code spring.acp.client.transport.http.headers.X-Secret-Key=${GOOSE_SECRET_KEY}}.
+		 * Default none. A header the transport sets itself (Content-Type, Accept, Acp-*) or one
+		 * the JDK refuses fails at startup. For a token that changes, configure the transport in
+		 * code with {@code header(name, supplier)}. Maps to
+		 * {@link AcpClientSettings.Http#headers()}.
+		 * @return the headers, by name; the map the binder fills
+		 */
+		public Map<String, String> getHeaders() {
+			return headers;
+		}
+
+		/**
+		 * Sets {@code spring.acp.client.transport.http.headers}; see {@link #getHeaders()}.
+		 * @param headers the headers, by name
+		 */
+		public void setHeaders(Map<String, String> headers) {
+			this.headers = headers;
 		}
 
 	}
@@ -317,6 +346,11 @@ public class AcpClientProperties {
 		 * How long connecting to the agent may take. Default 10 seconds.
 		 */
 		private Duration connectTimeout = AcpClientSettings.DEFAULT_CONNECT_TIMEOUT;
+
+		/**
+		 * Headers sent with the WebSocket handshake, by name, such as an API key. Default none.
+		 */
+		private Map<String, String> headers = new LinkedHashMap<>();
 
 		/**
 		 * Returns the agent's endpoint ({@code spring.acp.client.transport.websocket.uri}), such as
@@ -355,6 +389,26 @@ public class AcpClientProperties {
 		 */
 		public void setConnectTimeout(Duration connectTimeout) {
 			this.connectTimeout = connectTimeout;
+		}
+
+		/**
+		 * Returns the headers sent with the WebSocket handshake
+		 * ({@code spring.acp.client.transport.websocket.headers.*}), such as
+		 * {@code spring.acp.client.transport.websocket.headers.X-Secret-Key=${GOOSE_SECRET_KEY}}.
+		 * Default none. A handshake header ({@code Sec-WebSocket-*}, {@code Host},
+		 * {@code Upgrade}) fails at startup. Maps to {@link AcpClientSettings.WebSocket#headers()}.
+		 * @return the headers, by name; the map the binder fills
+		 */
+		public Map<String, String> getHeaders() {
+			return headers;
+		}
+
+		/**
+		 * Sets {@code spring.acp.client.transport.websocket.headers}; see {@link #getHeaders()}.
+		 * @param headers the headers, by name
+		 */
+		public void setHeaders(Map<String, String> headers) {
+			this.headers = headers;
 		}
 
 	}

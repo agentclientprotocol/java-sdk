@@ -7,8 +7,10 @@ package com.agentclientprotocol.sdk.integration;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 
 import com.agentclientprotocol.sdk.client.transport.AgentParameters;
 import com.agentclientprotocol.sdk.client.transport.StdioAcpClientTransport;
@@ -35,7 +37,8 @@ import org.jspecify.annotations.Nullable;
  * <p>Pass the framework's property prefix, such as {@code quarkus.acp.client}, so the error
  * messages name the keys the user wrote. The stdio transport starts the agent process with the
  * settings' arguments and added environment; the WebSocket transport uses the settings' connect
- * timeout; each transport uses the default JSON mapper. A transport is not connected here:
+ * timeout; the WebSocket and Streamable HTTP transports send the settings' headers, and a header
+ * either refuses fails naming its key; each transport uses the default JSON mapper. A transport is not connected here:
  * building the client on it does that, and one transport serves one client.
  */
 public final class AcpClientTransports {
@@ -94,11 +97,31 @@ public final class AcpClientTransports {
 		}
 		return Optional.of(switch (type) {
 			case STDIO -> stdio(settings.stdio(), prefix);
-			case WEBSOCKET -> webSocket(required(settings.websocket().uri(), type, prefix, "websocket.uri"), threads)
-				.connectTimeout(settings.websocket().connectTimeout());
-			case HTTP -> http(required(settings.http().uri(), type, prefix, "http.uri"), threads);
+			case WEBSOCKET -> withHeaders(
+					webSocket(required(settings.websocket().uri(), type, prefix, "websocket.uri"), threads)
+						.connectTimeout(settings.websocket().connectTimeout()),
+					WebSocketAcpClientTransport::headers, settings.websocket().headers(), prefix, "websocket");
+			case HTTP -> withHeaders(http(required(settings.http().uri(), type, prefix, "http.uri"), threads),
+					StreamableHttpAcpClientTransport::headers, settings.http().headers(), prefix, "http");
 			case IN_PROCESS -> throw notAClientTransport(prefix);
 		});
+	}
+
+	/**
+	 * Adds the configured headers to a network transport; a header it refuses (one the transport
+	 * or the JDK sets itself, or an invalid one) fails with the key it came from.
+	 */
+	private static <T extends AcpClientTransport> T withHeaders(T transport,
+			BiConsumer<T, Map<String, String>> addHeaders, Map<String, String> headers, String prefix,
+			String transportKey) {
+		try {
+			addHeaders.accept(transport, headers);
+		}
+		catch (IllegalArgumentException ex) {
+			throw new IllegalStateException(
+					"Invalid " + prefix + ".transport." + transportKey + ".headers: " + ex.getMessage(), ex);
+		}
+		return transport;
 	}
 
 	private static WebSocketAcpClientTransport webSocket(URI uri, AcpTransportThreads threads) {

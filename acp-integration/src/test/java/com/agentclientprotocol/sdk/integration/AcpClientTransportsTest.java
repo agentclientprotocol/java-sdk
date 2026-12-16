@@ -76,6 +76,26 @@ class AcpClientTransportsTest {
 		assertThat(AcpClientTransports.create(settings)).containsInstanceOf(StdioAcpClientTransport.class);
 	}
 
+	@Test
+	void configuredHeadersAreAddedAndARefusedOneNamesItsKey() {
+		assertThat(AcpClientTransports.create(AcpClientSettings.builder()
+			.httpUri(URI.create("https://agents.example.com/acp"))
+			.httpHeaders(Map.of("X-Secret-Key", "key"))
+			.build(), "spring.acp.client")).containsInstanceOf(StreamableHttpAcpClientTransport.class);
+
+		assertThatThrownBy(() -> AcpClientTransports.create(AcpClientSettings.builder()
+			.httpUri(URI.create("https://agents.example.com/acp"))
+			.httpHeaders(Map.of("Content-Type", "text/plain"))
+			.build(), "spring.acp.client")).isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("spring.acp.client.transport.http.headers")
+			.hasMessageContaining("Content-Type");
+		assertThatThrownBy(() -> AcpClientTransports.create(AcpClientSettings.builder()
+			.websocketUri(URI.create("wss://agents.example.com/acp"))
+			.websocketHeaders(Map.of("Sec-WebSocket-Key", "forged"))
+			.build(), "quarkus.acp.client")).isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("quarkus.acp.client.transport.websocket.headers");
+	}
+
 	private static AcpClientSettings settings(AcpTransportType type, String command, URI ws, URI http) {
 		return AcpClientSettings.builder()
 			.transport(type)

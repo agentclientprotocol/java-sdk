@@ -34,7 +34,9 @@ import org.jspecify.annotations.Nullable;
  * transport.stdio.command, args, env      the agent process to start
  * transport.websocket.uri                 ws://host:port/acp
  * transport.websocket.connect-timeout     10s
+ * transport.websocket.headers             headers sent with the handshake, by name
  * transport.http.uri                      http://host:port/acp
+ * transport.http.headers                  headers sent on every request, by name
  * capabilities.read-text-file, write-text-file, terminal, elicitation-form, elicitation-url,
  *     boolean-config-options              false
  * </pre>
@@ -95,15 +97,27 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 	 * The WebSocket endpoint a WebSocket client connects to.
 	 * @param uri the endpoint, such as {@code ws://host:port/acp}, or null when unset
 	 * @param connectTimeout how long connecting may take
+	 * @param headers headers sent with the handshake, by name, such as an API key
 	 */
-	public record WebSocket(@Nullable URI uri, Duration connectTimeout) {
+	public record WebSocket(@Nullable URI uri, Duration connectTimeout, Map<String, String> headers) {
 
 		/**
-		 * Creates an endpoint, checking the connect timeout.
-		 * @throws NullPointerException if {@code connectTimeout} is null
+		 * Creates an endpoint, checking the connect timeout and copying the headers.
+		 * @throws NullPointerException if {@code connectTimeout} or {@code headers} is null, or
+		 * the headers hold a null
 		 */
 		public WebSocket {
 			Objects.requireNonNull(connectTimeout, "connectTimeout");
+			headers = Map.copyOf(headers);
+		}
+
+		/**
+		 * Creates an endpoint that sends no headers of the application's.
+		 * @param uri the endpoint, or null when unset
+		 * @param connectTimeout how long connecting may take
+		 */
+		public WebSocket(@Nullable URI uri, Duration connectTimeout) {
+			this(uri, connectTimeout, Map.of());
 		}
 
 	}
@@ -111,8 +125,26 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 	/**
 	 * The Streamable HTTP endpoint a Streamable HTTP client posts to.
 	 * @param uri the endpoint, such as {@code http://host:port/acp}, or null when unset
+	 * @param headers headers sent on every request, by name, such as an API key
 	 */
-	public record Http(@Nullable URI uri) {
+	public record Http(@Nullable URI uri, Map<String, String> headers) {
+
+		/**
+		 * Creates an endpoint, copying the headers.
+		 * @throws NullPointerException if {@code headers} is null or holds a null
+		 */
+		public Http {
+			headers = Map.copyOf(headers);
+		}
+
+		/**
+		 * Creates an endpoint that sends no headers of the application's.
+		 * @param uri the endpoint, or null when unset
+		 */
+		public Http(@Nullable URI uri) {
+			this(uri, Map.of());
+		}
+
 	}
 
 	/**
@@ -206,7 +238,9 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 			.stdioArgs(read.list("transport.stdio.args"))
 			.stdioEnv(read.map("transport.stdio.env"))
 			.websocketUri(read.uri("transport.websocket.uri"))
+			.websocketHeaders(read.map("transport.websocket.headers"))
 			.httpUri(read.uri("transport.http.uri"))
+			.httpHeaders(read.map("transport.http.headers"))
 			.capabilities(new Capabilities(read.bool("capabilities.read-text-file", false),
 					read.bool("capabilities.write-text-file", false), read.bool("capabilities.terminal", false),
 					read.bool("capabilities.elicitation-form", false), read.bool("capabilities.elicitation-url", false),
@@ -243,7 +277,11 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 
 		private Duration websocketConnectTimeout = DEFAULT_CONNECT_TIMEOUT;
 
+		private Map<String, String> websocketHeaders = Map.of();
+
 		private @Nullable URI httpUri;
+
+		private Map<String, String> httpHeaders = Map.of();
 
 		private Capabilities capabilities = Capabilities.NONE;
 
@@ -347,6 +385,16 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		}
 
 		/**
+		 * Sets the headers sent with the WebSocket handshake, replacing any set before.
+		 * @param headers the headers, by name; no key or value may be null
+		 * @return this builder
+		 */
+		public Builder websocketHeaders(Map<String, String> headers) {
+			this.websocketHeaders = new LinkedHashMap<>(headers);
+			return this;
+		}
+
+		/**
 		 * Sets the Streamable HTTP endpoint; with no explicit transport, setting it selects
 		 * Streamable HTTP.
 		 * @param uri the endpoint, or null for none
@@ -354,6 +402,16 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		 */
 		public Builder httpUri(@Nullable URI uri) {
 			this.httpUri = uri;
+			return this;
+		}
+
+		/**
+		 * Sets the headers sent on every Streamable HTTP request, replacing any set before.
+		 * @param headers the headers, by name; no key or value may be null
+		 * @return this builder
+		 */
+		public Builder httpHeaders(Map<String, String> headers) {
+			this.httpHeaders = new LinkedHashMap<>(headers);
 			return this;
 		}
 
@@ -373,8 +431,9 @@ public record AcpClientSettings(@Nullable Duration requestTimeout, @Nullable Dur
 		 */
 		public AcpClientSettings build() {
 			return new AcpClientSettings(requestTimeout, promptTimeout, sessionSetupTimeout, transport,
-					new Stdio(stdioCommand, stdioArgs, stdioEnv), new WebSocket(websocketUri, websocketConnectTimeout),
-					new Http(httpUri), capabilities);
+					new Stdio(stdioCommand, stdioArgs, stdioEnv), new WebSocket(websocketUri, websocketConnectTimeout,
+							websocketHeaders),
+					new Http(httpUri, httpHeaders), capabilities);
 		}
 
 	}

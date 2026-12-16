@@ -43,6 +43,8 @@ class AcpClientSettingsTest {
 				"acp.client.transport.stdio.command", "my-agent", "acp.client.transport.stdio.args", "--acp, --verbose",
 				"acp.client.transport.stdio.env.AGENT_MODE", "test", "acp.client.transport.websocket.uri",
 				"ws://localhost:9/acp", "acp.client.transport.websocket.connect-timeout", "3s",
+				"acp.client.transport.websocket.headers.X-Tenant", "acme",
+				"acp.client.transport.http.headers.X-Secret-Key", "key",
 				"acp.client.transport.http.uri", "http://localhost:9/acp", "acp.client.capabilities.read-text-file",
 				"true", "acp.client.capabilities.write-text-file", "true", "acp.client.capabilities.terminal", "true",
 				"acp.client.capabilities.elicitation-form", "true", "acp.client.capabilities.elicitation-url", "true",
@@ -56,7 +58,9 @@ class AcpClientSettingsTest {
 		assertThat(settings.stdio().env()).isEqualTo(Map.of("AGENT_MODE", "test"));
 		assertThat(settings.websocket().uri()).isEqualTo(URI.create("ws://localhost:9/acp"));
 		assertThat(settings.websocket().connectTimeout()).isEqualTo(Duration.ofSeconds(3));
+		assertThat(settings.websocket().headers()).isEqualTo(Map.of("X-Tenant", "acme"));
 		assertThat(settings.http().uri()).isEqualTo(URI.create("http://localhost:9/acp"));
+		assertThat(settings.http().headers()).isEqualTo(Map.of("X-Secret-Key", "key"));
 		assertThat(settings.capabilities())
 			.isEqualTo(new AcpClientSettings.Capabilities(true, true, true, true, true, true));
 		assertThat(settings.hasTransport()).isTrue();

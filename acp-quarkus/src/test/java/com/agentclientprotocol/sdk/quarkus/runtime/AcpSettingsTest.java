@@ -43,7 +43,9 @@ class AcpSettingsTest {
 		assertThat(settings.stdio().env()).isEqualTo(Map.of("MODE", "test"));
 		assertThat(settings.websocket().uri()).isEqualTo(WS);
 		assertThat(settings.websocket().connectTimeout()).isEqualTo(Duration.ofSeconds(1));
+		assertThat(settings.websocket().headers()).isEqualTo(Map.of("X-Tenant", "acme"));
 		assertThat(settings.http().uri()).isEqualTo(HTTP);
+		assertThat(settings.http().headers()).isEqualTo(Map.of("X-Secret-Key", "key"));
 	}
 
 	@Test
@@ -98,7 +100,8 @@ class AcpSettingsTest {
 		when(client.sessionSetupTimeout()).thenReturn(Optional.of(Duration.ofMinutes(15)));
 		when(client.transport()).thenReturn(new Transport(Optional.ofNullable(type),
 				new Stdio(Optional.ofNullable(command), Optional.of(List.of("--acp")), Map.of("MODE", "test")),
-				new WebSocket(Optional.ofNullable(ws)), new Http(Optional.ofNullable(http))));
+				new WebSocket(Optional.ofNullable(ws), Map.of("X-Tenant", "acme")),
+				new Http(Optional.ofNullable(http), Map.of("X-Secret-Key", "key"))));
 		return client;
 	}
 
@@ -110,7 +113,7 @@ class AcpSettingsTest {
 			Map<String, String> env) implements AcpRuntimeConfig.Stdio {
 	}
 
-	record WebSocket(Optional<URI> uri) implements AcpRuntimeConfig.WebSocket {
+	record WebSocket(Optional<URI> uri, Map<String, String> headers) implements AcpRuntimeConfig.WebSocket {
 
 		@Override
 		public Duration connectTimeout() {
@@ -119,7 +122,7 @@ class AcpSettingsTest {
 
 	}
 
-	record Http(Optional<URI> uri) implements AcpRuntimeConfig.Http {
+	record Http(Optional<URI> uri, Map<String, String> headers) implements AcpRuntimeConfig.Http {
 	}
 
 }

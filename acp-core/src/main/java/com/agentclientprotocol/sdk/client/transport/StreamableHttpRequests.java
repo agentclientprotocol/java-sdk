@@ -123,6 +123,8 @@ final class StreamableHttpRequests {
 
 	private volatile @Nullable String connectionId;
 
+	private final ClientHeaders headers = new ClientHeaders(PROTOCOL_HEADERS::contains);
+
 	private volatile Consumer<HttpRequest.Builder> requestCustomizer = builder -> {
 	};
 
@@ -161,6 +163,11 @@ final class StreamableHttpRequests {
 
 	void requestCustomizer(Consumer<HttpRequest.Builder> requestCustomizer) {
 		this.requestCustomizer = requestCustomizer;
+	}
+
+	/** The headers the application added, set on every request before the customizer runs. */
+	ClientHeaders headers() {
+		return headers;
 	}
 
 	@Nullable String connectionId() {
@@ -217,14 +224,16 @@ final class StreamableHttpRequests {
 	}
 
 	/**
-	 * A builder for the endpoint carrying what the application's customizer set, less the
-	 * protocol headers and with the endpoint's URI whatever the customizer did. The
-	 * customizer runs on a builder of its own and the result is copied, because a builder
-	 * can replace a header but never remove one. The transport sets the method, the body and
-	 * its own headers afterwards.
+	 * A builder for the endpoint carrying the application's headers and what its customizer
+	 * set, less the protocol headers and with the endpoint's URI whatever the customizer did.
+	 * The headers are set first, so the customizer sees and may replace them. The customizer
+	 * runs on a builder of its own and the result is copied, because a builder can replace a
+	 * header but never remove one. The transport sets the method, the body and its own headers
+	 * afterwards.
 	 */
 	private HttpRequest.Builder customized() {
 		HttpRequest.Builder scratch = HttpRequest.newBuilder(endpointUri);
+		headers.applyTo(scratch::setHeader);
 		requestCustomizer.accept(scratch);
 		return HttpRequest
 			.newBuilder(scratch.build(), (name, value) -> !PROTOCOL_HEADERS.contains(name.toLowerCase(Locale.ROOT)))
@@ -233,7 +242,7 @@ final class StreamableHttpRequests {
 
 	/**
 	 * A JSON POST of {@code json} in {@code scope}, not yet sent. Builds the request, so it
-	 * throws whatever the request customizer throws; the Monos below build inside
+	 * throws whatever a header's value supplier or the request customizer throws; the Monos below build inside
 	 * {@code defer} and fail with it instead.
 	 */
 	HttpRequest jsonPost(RouteScope scope, String json) {

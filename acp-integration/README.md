@@ -52,7 +52,9 @@ plain key/value configuration with `from(SettingsSource, prefix)`:
 | `transport.type` | inferred (below) |
 | `transport.stdio.command`, `args`, `env` | the agent process to start |
 | `transport.websocket.uri`, `connect-timeout` | `10s` |
+| `transport.websocket.headers.*` | none: headers sent with the handshake |
 | `transport.http.uri` | |
+| `transport.http.headers.*` | none: headers sent on every request |
 | `capabilities.read-text-file`, `write-text-file`, `terminal`, `elicitation-form`, `elicitation-url`, `boolean-config-options` | `false` |
 
 Advertise a capability only together with the handler for it, registered through an

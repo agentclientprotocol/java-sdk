@@ -9,6 +9,7 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
@@ -17,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.error.AcpConnectionException;
 import com.agentclientprotocol.sdk.spec.AcpClientTransport;
@@ -61,12 +63,16 @@ import reactor.core.scheduler.Schedulers;
  * and the client's pending requests fail.
  *
  * <p>An endpoint that requires authentication, such as one that expects an API key or a
- * bearer token in a header, gets it through {@link #webSocketCustomizer}:
+ * bearer token in a header, gets it through {@link #header(String, String)}, sent with the
+ * handshake; a supplier is read for each connect attempt:
  *
  * <pre>{@code
  * var transport = new WebSocketAcpClientTransport(URI.create("wss://agents.example.com/acp"))
- *     .webSocketCustomizer(builder -> builder.header("Authorization", "Bearer " + token));
+ *     .header("X-Secret-Key", secretKey)
+ *     .header("Authorization", () -> "Bearer " + tokens.current());
  * }</pre>
+ *
+ * <p>For anything else about the handshake, use {@link #webSocketCustomizer}.
  *
  * <p>The transport is thread-safe: messages may be sent from any thread, and a writer sends
  * them one frame at a time. On JDK 21 and later the transport's HTTP client and its writer run
@@ -128,6 +134,9 @@ public class WebSocketAcpClientTransport implements AcpClientTransport {
 	private Consumer<Throwable> exceptionHandler = t -> logger.error("Transport error", t);
 
 	private Duration connectTimeout = Duration.ofSeconds(30);
+
+	/** The handshake headers the transport and the JDK set: {@code Sec-WebSocket-*}. */
+	private final ClientHeaders headers = new ClientHeaders(name -> name.startsWith("sec-websocket-"));
 
 	private Consumer<WebSocket.Builder> webSocketCustomizer = builder -> {
 	};
@@ -268,15 +277,58 @@ public class WebSocketAcpClientTransport implements AcpClientTransport {
 	}
 
 	/**
-	 * Customizes the WebSocket handshake before it is sent, typically to add the headers the
-	 * endpoint requires: an {@code Authorization} header, an API key, a tenant. The JDK's
-	 * {@link java.net.http.HttpClient} has no default headers, so this is the only way to send
-	 * one. Runs on every {@link #connect} attempt, after the transport has set its connect
-	 * timeout, so the customizer may replace that too; a header whose value changes, such as
-	 * a token that expires, is read again by each attempt. The JDK refuses headers that belong
-	 * to the handshake itself ({@code Connection}, {@code Upgrade}, {@code Host},
-	 * {@code Sec-WebSocket-*}): setting one, or any exception the customizer throws, fails
-	 * that connect, which may then be tried again. Call it before connecting.
+	 * Sends a header with a fixed value with the handshake: an API key, a tenant, a static
+	 * {@code Authorization}. Setting a name again replaces its value; names are
+	 * case-insensitive. Call it before connecting.
+	 * @param name the header name
+	 * @param value the header value
+	 * @return this transport
+	 * @throws IllegalArgumentException if the name or value is null or not valid in a header,
+	 * or the header belongs to the handshake itself ({@code Sec-WebSocket-*}, {@code Host},
+	 * {@code Connection}, {@code Upgrade})
+	 */
+	public WebSocketAcpClientTransport header(String name, String value) {
+		this.headers.put(name, value);
+		return this;
+	}
+
+	/**
+	 * Sends a header whose value {@code value} supplies for each {@link #connect} attempt, such
+	 * as a bearer token that expires. A supplier that throws or returns null fails that
+	 * connect, which may then be tried again. Setting a name again replaces its value. Call it
+	 * before connecting.
+	 * @param name the header name
+	 * @param value supplies the header's value for each connect attempt
+	 * @return this transport
+	 * @throws IllegalArgumentException if the name is null, not a valid header name or belongs
+	 * to the handshake, as for {@link #header(String, String)}, or {@code value} is null
+	 */
+	public WebSocketAcpClientTransport header(String name, Supplier<String> value) {
+		this.headers.put(name, value);
+		return this;
+	}
+
+	/**
+	 * Sends each of {@code headers} with the handshake, as {@link #header(String, String)} does
+	 * for one.
+	 * @param headers header values by name
+	 * @return this transport
+	 * @throws IllegalArgumentException if {@code headers} is null, or as
+	 * {@link #header(String, String)} does for any of them
+	 */
+	public WebSocketAcpClientTransport headers(Map<String, String> headers) {
+		this.headers.putAll(headers);
+		return this;
+	}
+
+	/**
+	 * Customizes the WebSocket handshake before it is sent, for what {@link #header} does not
+	 * cover. Runs on every {@link #connect} attempt, after the transport has set its connect
+	 * timeout and the {@link #header} values, so the customizer may replace the timeout too.
+	 * The JDK refuses headers that belong to the handshake itself ({@code Connection},
+	 * {@code Upgrade}, {@code Host}, {@code Sec-WebSocket-*}): setting one, or any exception
+	 * the customizer throws, fails that connect, which may then be tried again. Call it before
+	 * connecting.
 	 * @param customizer applied to the builder of each handshake
 	 * @return this transport
 	 * @throws IllegalArgumentException if {@code customizer} is null
@@ -306,6 +358,7 @@ public class WebSocketAcpClientTransport implements AcpClientTransport {
 			// Build WebSocket connection with listener; frames that arrive before the handshake
 			// completes wait in the inbound sink.
 			WebSocket.Builder builder = httpClient.newWebSocketBuilder().connectTimeout(connectTimeout);
+			headers.applyTo(builder::header);
 			webSocketCustomizer.accept(builder);
 			return builder.buildAsync(serverUri, new AcpWebSocketListener());
 		}).doOnSuccess(ws -> {

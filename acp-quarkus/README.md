@@ -277,7 +277,9 @@ Run time:
 | `quarkus.acp.client.transport.type` | inferred | `stdio`, `websocket` or `http`; unset: the one of `stdio.command`, `websocket.uri` and `http.uri` that is set; with several set, it is required. `in-process` is not a client transport: creating the client fails with an error that points to the agent's `transport.type=in-process`. Set `quarkus.acp.agent.transport.type=in-process` instead, which connects the application's client to its own agent |
 | `quarkus.acp.client.transport.stdio.command`, `.args`, `.env.<NAME>` | | the agent process |
 | `quarkus.acp.client.transport.websocket.uri`, `.connect-timeout` | `10s` | |
+| `quarkus.acp.client.transport.websocket.headers.<NAME>` | | headers sent with the handshake, such as an API key |
 | `quarkus.acp.client.transport.http.uri` | | |
+| `quarkus.acp.client.transport.http.headers.<NAME>` | | headers sent on every request, such as an API key |
 | `quarkus.acp.client.capabilities.read-text-file`, `.write-text-file`, `.terminal`, `.elicitation-form`, `.elicitation-url`, `.boolean-config-options` | `false` | advertise only what a customizer registers handlers for |
 
 Compared with the Spring Boot starter's `spring.acp.*`: the HTTP port is `quarkus.http.port`, and the

@@ -9,8 +9,11 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import com.agentclientprotocol.sdk.json.AcpJsonMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -209,6 +212,87 @@ class WebSocketAcpClientTransportTest {
 				jsonMapper);
 
 		assertThatThrownBy(() -> transport.webSocketCustomizer(null)).isInstanceOf(IllegalArgumentException.class);
+	}
+
+	/**
+	 * {@code header} is the plain way to authenticate the handshake: fixed values and a
+	 * supplier, read for each connect attempt, are on the wire, and a name set again (in any
+	 * case) is sent once with its last value.
+	 */
+	@Test
+	void headersAreSentWithEachHandshakeAndASupplierIsReadForEachAttempt() throws Exception {
+		List<List<String>> secret = new CopyOnWriteArrayList<>();
+		List<List<String>> authorization = new CopyOnWriteArrayList<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		server.createContext("/acp", exchange -> {
+			secret.add(exchange.getRequestHeaders().getOrDefault("X-Secret-Key", List.of()));
+			authorization.add(exchange.getRequestHeaders().getOrDefault("Authorization", List.of()));
+			exchange.sendResponseHeaders(401, -1);
+			exchange.close();
+		});
+		server.start();
+		AtomicReference<String> token = new AtomicReference<>("first");
+		WebSocketAcpClientTransport transport = new WebSocketAcpClientTransport(
+				URI.create("ws://127.0.0.1:" + server.getAddress().getPort() + "/acp"), jsonMapper)
+			.header("x-secret-key", "old")
+			.headers(Map.of("X-Secret-Key", "key"))
+			.header("Authorization", () -> "Bearer " + token.get());
+		transport.setExceptionHandler(error -> {
+		});
+		try {
+			assertThatThrownBy(() -> transport.connect(msg -> Mono.empty()).block(Duration.ofSeconds(10)))
+				.isNotNull();
+			token.set("second");
+			assertThatThrownBy(() -> transport.connect(msg -> Mono.empty()).block(Duration.ofSeconds(10)))
+				.isNotNull();
+
+			assertThat(secret).containsExactly(List.of("key"), List.of("key"));
+			assertThat(authorization).containsExactly(List.of("Bearer first"), List.of("Bearer second"));
+		}
+		finally {
+			transport.closeGracefully().block(Duration.ofSeconds(10));
+			server.stop(0);
+		}
+	}
+
+	/**
+	 * A header that belongs to the handshake, or is not a valid header, fails when it is set,
+	 * not on the first connect.
+	 */
+	@Test
+	void aHandshakeOrInvalidHeaderFailsWhenItIsSet() {
+		WebSocketAcpClientTransport transport = new WebSocketAcpClientTransport(URI.create("ws://127.0.0.1:1/acp"),
+				jsonMapper);
+
+		assertThatThrownBy(() -> transport.header("Sec-WebSocket-Protocol", "acp"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Sec-WebSocket-Protocol");
+		assertThatThrownBy(() -> transport.header("Upgrade", "h2c")).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Upgrade");
+		assertThatThrownBy(() -> transport.header("Bad Name", "x")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", "line\nbreak")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", (String) null)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", (Supplier<String>) null))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.headers(null)).isInstanceOf(IllegalArgumentException.class);
+	}
+
+	/** A supplier with no value fails that connect, which may be tried again. */
+	@Test
+	void aHeaderSupplierThatReturnsNullFailsTheConnect() {
+		WebSocketAcpClientTransport transport = new WebSocketAcpClientTransport(URI.create("ws://127.0.0.1:1/acp"),
+				jsonMapper)
+			.header("Authorization", () -> null);
+		transport.setExceptionHandler(error -> {
+		});
+		try {
+			assertThatThrownBy(() -> transport.connect(msg -> Mono.empty()).block(Duration.ofSeconds(10)))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("Authorization");
+		}
+		finally {
+			transport.closeGracefully().block(Duration.ofSeconds(10));
+		}
 	}
 
 }

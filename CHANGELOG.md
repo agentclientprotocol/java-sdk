@@ -11,16 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Headers on the remote client transports.** `WebSocketAcpClientTransport.webSocketCustomizer(..)` and
-  `StreamableHttpAcpClientTransport.requestCustomizer(..)` let a client send an `Authorization` header, an API key or
-  any other header an agent's endpoint requires; the JDK's `HttpClient` has no default headers, so an application
-  had to write its own transport (`goose serve`, for one, refuses every connection without its `X-Secret-Key`). The
-  WebSocket customizer receives the `WebSocket.Builder` of each connect attempt; the HTTP one the `HttpRequest.Builder`
-  of every request (the cleartext probe, `initialize`, each POST, every SSE stream opened or reopened, and the closing
-  `DELETE`), so a token that expires is read again for each. The transport keeps the method, body, URI and its own
-  headers (`Content-Type`, `Accept`, `Acp-Connection-Id`, `Acp-Session-Id`). A customizer that throws, or sets a header
-  the JDK restricts, fails that connect or request's `Mono`, and a failed connect or `initialize` may be tried again.
-  Contributed by @cepage ([#17](https://github.com/agentclientprotocol/java-sdk/pull/17)).
+- **Headers on the remote client transports.** A client can now reach an agent behind authentication: the JDK's
+  `HttpClient` has no default headers, so before an application had to write its own transport (`goose serve`, for
+  one, refuses every connection without its `X-Secret-Key`).
+  - In code, `header(name, value)`, `header(name, supplier)` and `headers(map)` on both
+    `StreamableHttpAcpClientTransport` and `WebSocketAcpClientTransport`. A supplier is read for every HTTP request (the
+    cleartext probe, `initialize`, each POST, every SSE stream opened or reopened, and the closing `DELETE`) and for
+    every WebSocket connect attempt, so a token that expires is sent fresh. A header the transport sets itself
+    (`Content-Type`, `Accept`, `Acp-Connection-Id`, `Acp-Session-Id`, `Sec-WebSocket-*`) or one the JDK refuses (such
+    as `Host` or `Connection`) fails when it is set; a supplier that throws or returns null fails that request or
+    connect, which may be tried again.
+  - In configuration, `transport.http.headers.*` and `transport.websocket.headers.*` under the client prefix, in Spring
+    Boot (`spring.acp.client`), Quarkus (`quarkus.acp.client`) and Micronaut (`acp.client`), for example
+    `spring.acp.client.transport.http.headers.X-Secret-Key=${GOOSE_SECRET_KEY}`. A refused header fails the startup,
+    naming its key. `AcpClientSettings.Http` and `AcpClientSettings.WebSocket` carry them as `headers`.
+  - For anything else, `StreamableHttpAcpClientTransport.requestCustomizer(..)` gets the `HttpRequest.Builder` of every
+    request and `WebSocketAcpClientTransport.webSocketCustomizer(..)` the `WebSocket.Builder` of each connect attempt,
+    after the headers. The transport keeps the method, body, URI and its own headers, whatever the customizer sets.
+  - Contributed by @cepage ([#17](https://github.com/agentclientprotocol/java-sdk/pull/17)); `header` and the
+    properties were added on top, in line with the TypeScript and Python SDKs' `headers` option.
 - **Per-turn token usage on `session/prompt` answers (unstable).** `PromptResponse.usage()` returns the `Usage` an
   agent reports for the turn (`totalTokens`, `inputTokens`, `outputTokens`, and optionally `thoughtTokens`,
   `cachedReadTokens`, `cachedWriteTokens` and `_meta`); it was dropped before, although goose, Codex and OpenCode send
@@ -31,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking, acp-integration:** `AcpClientSettings.Http` and `AcpClientSettings.WebSocket` have a new component,
+  `headers`. Their previous constructors remain.
 - **Breaking, acp-core:** `PromptResponse` has a new component, `usage`, between `stopReason` and `meta`. The
   `PromptResponse(stopReason)` and `PromptResponse(stopReason, meta)` constructors and the factories are unchanged; code
   that deconstructs the record, or a custom Jackson mapper with `FAIL_ON_MISSING_CREATOR_PROPERTIES` enabled, sees the

@@ -2,6 +2,7 @@ package com.agentclientprotocol.sdk.spring.boot.autoconfigure.client;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Map;
 
 import com.agentclientprotocol.sdk.integration.AcpClientSettings;
 import com.agentclientprotocol.sdk.integration.AcpTransportType;
@@ -104,6 +105,19 @@ class AcpClientPropertiesTests {
 				assertThat(props.getTransport().getStdio().getCommand()).isEqualTo("python");
 				assertThat(props.getTransport().getStdio().getArgs()).containsExactly("agent.py", "--verbose");
 				assertThat(props.getTransport().getStdio().getEnv()).containsEntry("PYTHONPATH", "/opt/lib");
+			});
+	}
+
+	@Test
+	void headerProperties() {
+		this.runner
+			.withPropertyValues("spring.acp.client.transport.http.uri=https://agents.example.com/acp",
+					"spring.acp.client.transport.http.headers.X-Secret-Key=key",
+					"spring.acp.client.transport.websocket.headers.X-Tenant=acme")
+			.run(context -> {
+				AcpClientProperties props = context.getBean(AcpClientProperties.class);
+				assertThat(props.toSettings().http().headers()).isEqualTo(Map.of("X-Secret-Key", "key"));
+				assertThat(props.toSettings().websocket().headers()).isEqualTo(Map.of("X-Tenant", "acme"));
 			});
 	}
 

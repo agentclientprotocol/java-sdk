@@ -89,7 +89,9 @@ public final class AcpSettings {
 			.stdioEnv(transport.stdio().env())
 			.websocketUri(transport.websocket().uri().orElse(null))
 			.websocketConnectTimeout(transport.websocket().connectTimeout())
+			.websocketHeaders(transport.websocket().headers())
 			.httpUri(transport.http().uri().orElse(null))
+			.httpHeaders(transport.http().headers())
 			.capabilities(capabilities(client.capabilities()))
 			.build();
 	}

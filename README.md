@@ -652,13 +652,15 @@ again; its `run_tests` input runs them first when a release needs it.
 
 ### 0.85.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 
-A client can send an `Authorization` header, an API key or any other header to a remote agent:
-`WebSocketAcpClientTransport.webSocketCustomizer(..)` runs on each connect attempt and
-`StreamableHttpAcpClientTransport.requestCustomizer(..)` on every request, so a rotating token is read fresh each time
-(contributed by @cepage, [#17](https://github.com/agentclientprotocol/java-sdk/pull/17)). `PromptResponse.usage()`
+A client can reach an agent behind authentication: `header("X-Secret-Key", key)` on the Streamable HTTP and WebSocket
+client transports, or `header("Authorization", () -> "Bearer " + tokens.current())` for a token that changes, read
+for every request; in Spring Boot, Quarkus and Micronaut, a `transport.http.headers.*` or
+`transport.websocket.headers.*` property (contributed by @cepage,
+[#17](https://github.com/agentclientprotocol/java-sdk/pull/17)). `PromptResponse.usage()`
 returns the token usage an agent reports for the turn, as an unstable API (contributed by @wufei-png,
-[#21](https://github.com/agentclientprotocol/java-sdk/pull/21)). One change is **Breaking**: `PromptResponse` has a
-new `usage` component (see [CHANGELOG.md](CHANGELOG.md)).
+[#21](https://github.com/agentclientprotocol/java-sdk/pull/21)). Two changes are **Breaking**: `PromptResponse` has a
+new `usage` component, and `AcpClientSettings.Http` and `.WebSocket` a new `headers` one (see
+[CHANGELOG.md](CHANGELOG.md)).
 
 ### 0.84.0 ([Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 

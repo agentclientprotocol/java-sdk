@@ -374,6 +374,18 @@ The rules for choosing one, the same in every framework integration:
 
 The SDK's listener and an agent mounted as a servlet both take `websocket` and `http` clients.
 
+An agent behind authentication takes its headers from properties:
+
+```yaml
+spring.acp.client.transport.http:
+  uri: https://agents.example.com/acp
+  headers:
+    X-Secret-Key: ${GOOSE_SECRET_KEY}
+```
+
+For a token that changes, declare the transport bean yourself and give it a supplier, read for every request:
+`new StreamableHttpAcpClientTransport(uri).header("Authorization", () -> "Bearer " + tokens.current())`.
+
 ## Properties
 
 Durations take Spring's forms (`30s`, `500ms`, `PT1M`), and sizes take `DataSize` forms (`16MB`).
@@ -423,7 +435,9 @@ limits onto `StreamableHttpAcpAgentTransportOptions`, which documents each range
 | `transport.stdio.env.*` | none | Variables added to the agent process's environment. The process inherits the application's whole environment, and these add to it or replace a variable of the same name. |
 | `transport.websocket.uri` | | The agent's WebSocket endpoint. Selects the WebSocket transport. |
 | `transport.websocket.connect-timeout` | `10s` | How long the WebSocket handshake may take. This replaces the transport's own default. |
+| `transport.websocket.headers.*` | none | Headers sent with the WebSocket handshake, such as an API key. `WebSocketAcpClientTransport.headers`. |
 | `transport.http.uri` | | The agent's Streamable HTTP endpoint. Selects the HTTP transport. |
+| `transport.http.headers.*` | none | Headers sent on every request, such as an API key. A header the transport sets itself (`Content-Type`, `Accept`, `Acp-*`) or the JDK refuses fails the startup. `StreamableHttpAcpClientTransport.headers`. |
 | `capabilities.read-text-file` | `false` | Advertise `fs/read_text_file`. Needs a read-file handler. |
 | `capabilities.write-text-file` | `false` | Advertise `fs/write_text_file`. Needs a write-file handler. |
 | `capabilities.terminal` | `false` | Advertise the `terminal/*` methods. Needs the terminal handlers. |

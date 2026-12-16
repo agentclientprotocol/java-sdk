@@ -41,7 +41,9 @@ import org.jspecify.annotations.Nullable;
  * acp.client.transport.stdio.command, args, env the agent process to start
  * acp.client.transport.websocket.uri            ws://host:port/acp
  * acp.client.transport.websocket.connect-timeout 10s
+ * acp.client.transport.websocket.headers.*      headers sent with the handshake
  * acp.client.transport.http.uri                 http://host:port/acp
+ * acp.client.transport.http.headers.*           headers sent on every request
  * acp.client.capabilities.read-text-file        false
  * acp.client.capabilities.write-text-file       false
  * acp.client.capabilities.terminal              false
@@ -186,7 +188,9 @@ public class AcpClientConfiguration {
 			.stdioEnv(stdio.getEnv())
 			.websocketUri(transport.getWebsocket().getUri())
 			.websocketConnectTimeout(transport.getWebsocket().getConnectTimeout())
+			.websocketHeaders(transport.getWebsocket().getHeaders())
 			.httpUri(transport.getHttp().getUri())
+			.httpHeaders(transport.getHttp().getHeaders())
 			.capabilities(new AcpClientSettings.Capabilities(capabilities.isReadTextFile(),
 					capabilities.isWriteTextFile(), capabilities.isTerminal(), capabilities.isElicitationForm(),
 					capabilities.isElicitationUrl(), capabilities.isBooleanConfigOptions()))
@@ -364,6 +368,8 @@ public class AcpClientConfiguration {
 
 			private Duration connectTimeout = AcpClientSettings.DEFAULT_CONNECT_TIMEOUT;
 
+			private Map<String, String> headers = new LinkedHashMap<>();
+
 			/**
 			 * Returns the agent's endpoint ({@code acp.client.transport.websocket.uri}), such as
 			 * {@code ws://localhost:8080/acp}. Setting it selects the WebSocket transport,
@@ -402,6 +408,27 @@ public class AcpClientConfiguration {
 				this.connectTimeout = connectTimeout;
 			}
 
+			/**
+			 * Returns the headers sent with the WebSocket handshake
+			 * ({@code acp.client.transport.websocket.headers.*}), such as an API key; their names
+			 * keep the case they are written in. Default none. A handshake header
+			 * ({@code Sec-WebSocket-*}, {@code Host}, {@code Upgrade}) fails at startup. Maps to
+			 * {@link AcpClientSettings.WebSocket#headers()}.
+			 * @return the headers, by name
+			 */
+			public Map<String, String> getHeaders() {
+				return headers;
+			}
+
+			/**
+			 * Sets the headers sent with the WebSocket handshake.
+			 * @param headers the headers, by name
+			 */
+			public void setHeaders(@MapFormat(transformation = MapFormat.MapTransformation.FLAT,
+					keyFormat = StringConvention.RAW) Map<String, String> headers) {
+				this.headers = headers;
+			}
+
 		}
 
 		/**
@@ -412,6 +439,8 @@ public class AcpClientConfiguration {
 		public static class Http {
 
 			private @Nullable URI uri;
+
+			private Map<String, String> headers = new LinkedHashMap<>();
 
 			/**
 			 * Returns the agent's endpoint ({@code acp.client.transport.http.uri}), such as
@@ -430,6 +459,27 @@ public class AcpClientConfiguration {
 			 */
 			public void setUri(@Nullable URI uri) {
 				this.uri = uri;
+			}
+
+			/**
+			 * Returns the headers sent on every request to the agent
+			 * ({@code acp.client.transport.http.headers.*}), such as an API key; their names keep
+			 * the case they are written in. Default none. A header the transport sets itself
+			 * (Content-Type, Accept, Acp-*) or one the JDK refuses fails at startup. Maps to
+			 * {@link AcpClientSettings.Http#headers()}.
+			 * @return the headers, by name
+			 */
+			public Map<String, String> getHeaders() {
+				return headers;
+			}
+
+			/**
+			 * Sets the headers sent on every request to the agent.
+			 * @param headers the headers, by name
+			 */
+			public void setHeaders(@MapFormat(transformation = MapFormat.MapTransformation.FLAT,
+					keyFormat = StringConvention.RAW) Map<String, String> headers) {
+				this.headers = headers;
 			}
 
 		}

@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import com.agentclientprotocol.sdk.AcpTestFixtures;
@@ -1417,6 +1418,140 @@ class StreamableHttpAcpClientTransportTest {
 			.allSatisfy(request -> assertThat(request.headers().allValues("Acp-Connection-Id")).containsExactly("conn-1"));
 		assertThat(sent.get(0).headers().allValues("Accept")).containsExactly("application/json");
 		assertThat(sent.get(1).headers().allValues("Accept")).containsExactly("text/event-stream");
+	}
+
+	/**
+	 * {@code header} is the plain way to authenticate: a fixed value and a supplier reach every
+	 * request, the supplier is read for each one, a name set again (in any case) is sent once
+	 * with its last value, and the request customizer runs after them and may replace one.
+	 */
+	@Test
+	void headersReachEveryRequestAndASupplierIsReadForEach() throws Exception {
+		HttpClient httpClient = mock(HttpClient.class);
+		List<HttpRequest> sent = new CopyOnWriteArrayList<>();
+		PipedInputStream connectionStreamBody = new PipedInputStream();
+		PipedOutputStream connectionStreamWriter = new PipedOutputStream(connectionStreamBody);
+		CountDownLatch connectionStreamOpened = new CountDownLatch(1);
+		when(httpClient.sendAsync(any(), any())).thenAnswer(invocation -> {
+			HttpRequest request = invocation.getArgument(0);
+			sent.add(request);
+			if ("POST".equals(request.method()) && sent.size() == 1) {
+				String initializeResponse = jsonMapper.writeValueAsString(AcpTestFixtures
+					.createJsonRpcResponse("init-1", AcpTestFixtures.createInitializeResponse()));
+				return CompletableFuture.completedFuture(response(200,
+						Map.of("Content-Type", "application/json", "Acp-Connection-Id", "conn-1"), initializeResponse));
+			}
+			if ("GET".equals(request.method())) {
+				connectionStreamOpened.countDown();
+				return CompletableFuture.completedFuture(
+						response(200, Map.of("Content-Type", "text/event-stream"), connectionStreamBody));
+			}
+			return CompletableFuture.completedFuture(response(202, Map.of(), null));
+		});
+		AtomicReference<String> token = new AtomicReference<>("first");
+		StreamableHttpAcpClientTransport transport = new StreamableHttpAcpClientTransport(
+				URI.create("https://localhost:8443/acp"), jsonMapper, httpClient)
+			.header("x-secret-key", "old")
+			.headers(Map.of("X-Secret-Key", "key", "X-Tenant", "acme"))
+			.header("Authorization", () -> "Bearer " + token.get())
+			.requestCustomizer(builder -> builder.setHeader("X-Tenant", "replaced"));
+		try {
+			transport.setExceptionHandler(error -> {
+			});
+			transport.connect(message -> Mono.empty()).block();
+			transport.sendMessage(AcpTestFixtures.createJsonRpcRequest(AcpSchema.METHOD_INITIALIZE, "init-1",
+					AcpTestFixtures.createInitializeRequest()))
+				.block();
+			assertThat(connectionStreamOpened.await(1, TimeUnit.SECONDS)).isTrue();
+
+			token.set("second");
+			transport.sendMessage(AcpTestFixtures.createJsonRpcRequest(AcpSchema.METHOD_SESSION_NEW, "new-1",
+					AcpTestFixtures.createNewSessionRequest()))
+				.block();
+		}
+		finally {
+			transport.close();
+			connectionStreamWriter.close();
+		}
+
+		assertThat(sent).extracting(HttpRequest::method).containsExactly("POST", "GET", "POST", "DELETE");
+		assertThat(sent).allSatisfy(request -> {
+			assertThat(request.headers().allValues("X-Secret-Key")).containsExactly("key");
+			assertThat(request.headers().allValues("X-Tenant")).containsExactly("replaced");
+		});
+		assertThat(sent.get(0).headers().allValues("Authorization")).containsExactly("Bearer first");
+		assertThat(sent.get(2).headers().allValues("Authorization")).containsExactly("Bearer second");
+		assertThat(sent.get(0).headers().allValues("Accept")).containsExactly("application/json");
+	}
+
+	/**
+	 * A header the transport sets itself, one the JDK refuses, or one that is not a valid
+	 * header fails when it is set, not on the first request.
+	 */
+	@Test
+	void aProtocolRestrictedOrInvalidHeaderFailsWhenItIsSet() {
+		StreamableHttpAcpClientTransport transport = new StreamableHttpAcpClientTransport(
+				URI.create("https://localhost:8443/acp"), jsonMapper, mock(HttpClient.class));
+
+		for (String owned : List.of("Content-Type", "accept", "Acp-Connection-Id", "ACP-SESSION-ID")) {
+			assertThatThrownBy(() -> transport.header(owned, "x")).isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining(owned);
+			assertThatThrownBy(() -> transport.header(owned, () -> "x")).isInstanceOf(IllegalArgumentException.class);
+		}
+		assertThatThrownBy(() -> transport.header("Host", "evil.example")).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Host");
+		assertThatThrownBy(() -> transport.headers(Map.of("Connection", "close")))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("Bad Name", "x")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", "line\nbreak")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("", "x")).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", (String) null)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.header("X-Key", (Supplier<String>) null))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> transport.headers(null)).isInstanceOf(IllegalArgumentException.class);
+	}
+
+	/**
+	 * A supplier with no value yet, or one that throws, fails that request's Mono, and a
+	 * failed {@code initialize} may be sent again.
+	 */
+	@Test
+	void aHeaderSupplierWithNoValueFailsTheMonoAndInitializeMayBeRetried() throws Exception {
+		HttpClient httpClient = mock(HttpClient.class);
+		String body = jsonMapper.writeValueAsString(
+				AcpTestFixtures.createJsonRpcResponse("init-1", AcpTestFixtures.createInitializeResponse()));
+		List<HttpRequest> sent = new CopyOnWriteArrayList<>();
+		when(httpClient.sendAsync(any(), any())).thenAnswer(invocation -> {
+			HttpRequest request = invocation.getArgument(0);
+			sent.add(request);
+			if ("GET".equals(request.method())) {
+				return CompletableFuture.completedFuture(
+						response(200, Map.of("Content-Type", "text/event-stream"), emptyBody()));
+			}
+			return CompletableFuture.completedFuture(
+					response(200, Map.of("Content-Type", "application/json", "Acp-Connection-Id", "conn-1"), body));
+		});
+		AtomicReference<String> token = new AtomicReference<>();
+		StreamableHttpAcpClientTransport transport = new StreamableHttpAcpClientTransport(
+				URI.create("https://localhost:8443/acp"), jsonMapper, httpClient)
+			.header("Authorization", token::get);
+		transport.setExceptionHandler(error -> {
+		});
+		AcpSchema.JSONRPCRequest initialize = AcpTestFixtures.createJsonRpcRequest(AcpSchema.METHOD_INITIALIZE,
+				"init-1", AcpTestFixtures.createInitializeRequest());
+		try {
+			assertThatThrownBy(() -> transport.sendMessage(initialize).block())
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("Authorization");
+			assertThat(sent).isEmpty();
+
+			token.set("Bearer token");
+			transport.sendMessage(initialize).block();
+			assertThat(sent.get(0).headers().allValues("Authorization")).containsExactly("Bearer token");
+		}
+		finally {
+			transport.close();
+		}
 	}
 
 	/**

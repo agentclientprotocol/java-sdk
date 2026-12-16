@@ -62,7 +62,9 @@ class AcpClientBeansTest {
 				Map.entry("acp.client.transport.stdio.env.AGENT_MODE", "test"),
 				Map.entry("acp.client.transport.websocket.uri", "ws://localhost:9/acp"),
 				Map.entry("acp.client.transport.websocket.connect-timeout", "3s"),
+				Map.entry("acp.client.transport.websocket.headers.X-Tenant", "acme"),
 				Map.entry("acp.client.transport.http.uri", "http://localhost:9/acp"),
+				Map.entry("acp.client.transport.http.headers.X-Secret-Key", "key"),
 				Map.entry("acp.client.capabilities.read-text-file", "true"),
 				Map.entry("acp.client.capabilities.write-text-file", "true"),
 				Map.entry("acp.client.capabilities.terminal", "true"));
@@ -79,6 +81,8 @@ class AcpClientBeansTest {
 			assertThat(config.getTransport().getWebsocket().getUri()).isEqualTo(URI.create("ws://localhost:9/acp"));
 			assertThat(config.getTransport().getWebsocket().getConnectTimeout()).isEqualTo(Duration.ofSeconds(3));
 			assertThat(config.getTransport().getHttp().getUri()).isEqualTo(URI.create("http://localhost:9/acp"));
+			assertThat(config.toSettings().websocket().headers()).isEqualTo(Map.of("X-Tenant", "acme"));
+			assertThat(config.toSettings().http().headers()).isEqualTo(Map.of("X-Secret-Key", "key"));
 			assertThat(config.getCapabilities().isReadTextFile()).isTrue();
 			assertThat(config.getCapabilities().isWriteTextFile()).isTrue();
 			assertThat(config.getCapabilities().isTerminal()).isTrue();

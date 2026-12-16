@@ -385,6 +385,15 @@ public interface AcpRuntimeConfig {
 		@WithDefault("10s")
 		Duration connectTimeout();
 
+		/**
+		 * Headers sent with the WebSocket handshake, one property per header
+		 * ({@code quarkus.acp.client.transport.websocket.headers.<NAME>}), such as an API key.
+		 * Default none. A handshake header ({@code Sec-WebSocket-*}, {@code Host},
+		 * {@code Upgrade}) fails at startup.
+		 * @return the headers, by name
+		 */
+		Map<String, String> headers();
+
 	}
 
 	/** The {@code quarkus.acp.client.transport.http.*} properties: the agent's Streamable HTTP endpoint. */
@@ -396,6 +405,15 @@ public interface AcpRuntimeConfig {
 		 * @return the URI
 		 */
 		Optional<URI> uri();
+
+		/**
+		 * Headers sent on every request, one property per header
+		 * ({@code quarkus.acp.client.transport.http.headers.<NAME>}), such as an API key.
+		 * Default none. A header the transport sets itself (Content-Type, Accept, Acp-*) or one
+		 * the JDK refuses fails at startup.
+		 * @return the headers, by name
+		 */
+		Map<String, String> headers();
 
 	}
 
