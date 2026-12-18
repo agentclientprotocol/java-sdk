@@ -58,7 +58,7 @@ The interop and conformance suite is described in [`integration-testing/README.m
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-core</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -70,13 +70,13 @@ JSON module next to it; `acp-agent-support`, `acp-test` and
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson2</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 <!-- or Jackson 3 (tools.jackson.databind), for example alongside Spring Boot 4 -->
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-json-jackson3</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -100,7 +100,7 @@ For annotation-based agent development:
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-agent-support</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -109,7 +109,7 @@ For Streamable HTTP server support (agents accepting remote HTTP/SSE connections
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-streamable-http-jetty</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 
@@ -120,26 +120,26 @@ To serve an `@AcpAgent` from a framework, or inject an ACP client, use its integ
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-spring-boot-starter</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 <!-- Quarkus 3.40 -->
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-quarkus</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 <!-- Micronaut 4, with acp-micronaut-processor on the annotation processor path -->
 <dependency>
     <groupId>com.agentclientprotocol</groupId>
     <artifactId>acp-micronaut</artifactId>
-    <version>0.85.0</version>
+    <version>0.84.0</version>
 </dependency>
 ```
 Guides: [Spring Boot](acp-spring-boot-autoconfigure/README.md), [Quarkus](acp-quarkus/README.md),
 [Micronaut](acp-micronaut/README.md). The module READMEs write the version as `${acp.version}`; every
 module is released together, so use the same version for all of them.
 
-For snapshot builds (unreleased features), add the snapshot repository and use `0.86.0-SNAPSHOT`:
+For snapshot builds (unreleased features), add the snapshot repository and use `0.85.0-SNAPSHOT`:
 ```xml
 <repositories>
     <repository>
@@ -650,7 +650,7 @@ Lincheck at scale) and a green [framework smoke matrix](integration-testing/READ
 before `release.yml` is dispatched. `release.yml` then builds and publishes that commit without running the tests
 again; its `run_tests` input runs them first when a release needs it.
 
-### 0.85.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+### 0.85.0 (unreleased — available now as `0.85.0-SNAPSHOT`)
 
 A client can reach an agent behind authentication: `header("X-Secret-Key", key)` on the Streamable HTTP and WebSocket
 client transports, or `header("Authorization", () -> "Bearer " + tokens.current())` for a token that changes, read
@@ -662,7 +662,7 @@ returns the token usage an agent reports for the turn, as an unstable API (contr
 new `usage` component, and `AcpClientSettings.Http` and `.WebSocket` a new `headers` one (see
 [CHANGELOG.md](CHANGELOG.md)).
 
-### 0.84.0 ([Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
+### 0.84.0 (Current — [Maven Central](https://central.sonatype.com/artifact/com.agentclientprotocol/acp-core))
 
 `cancel` now sends `session/cancel` before it answers the session's pending permission requests, so an agent learns
 its turn was cancelled before it can resume from those answers, on every transport. `AcpTurnQueue.cancelRunning`
